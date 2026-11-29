@@ -6,22 +6,19 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"sort"
 	"text/tabwriter"
 	"time"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/Einlanzerous/codedrip/internal/domain"
+	"github.com/Einlanzerous/codedrip/internal/estate"
 	"github.com/Einlanzerous/codedrip/internal/provider"
 )
 
-// providersFile is the part of estate.yaml this command reads. It parses the
-// two keys itself so it does not depend on the full estate loader.
+// providersFile is the part of the estate this command needs.
 type providersFile struct {
-	Providers map[string]domain.ProviderSpec `yaml:"providers"`
-	Routing   domain.Routing                 `yaml:"routing"`
+	Providers map[string]domain.ProviderSpec
+	Routing   domain.Routing
 }
 
 func providersCmd(args []string, stdout io.Writer) error {
@@ -33,15 +30,11 @@ func providersCmd(args []string, stdout io.Writer) error {
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
-	raw, err := os.ReadFile(*estatePath)
+	est, err := estate.Load(*estatePath)
 	if err != nil {
 		return err
 	}
-	var f providersFile
-	if err := yaml.Unmarshal(raw, &f); err != nil {
-		return fmt.Errorf("%s: %w", *estatePath, err)
-	}
-	return checkProviders(context.Background(), f, stdout)
+	return checkProviders(context.Background(), providersFile{Providers: est.Providers, Routing: est.Routing}, stdout)
 }
 
 func checkProviders(ctx context.Context, f providersFile, stdout io.Writer) error {

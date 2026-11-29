@@ -21,9 +21,8 @@ import (
 	"time"
 
 	"github.com/Einlanzerous/codedrip/internal/api"
-	"github.com/Einlanzerous/codedrip/internal/estate"
+	"github.com/Einlanzerous/codedrip/internal/app"
 	"github.com/Einlanzerous/codedrip/internal/source"
-	"github.com/Einlanzerous/codedrip/internal/store"
 )
 
 // version is stamped at build time with -ldflags "-X main.version=...".
@@ -134,24 +133,27 @@ func serve(args []string, _ io.Writer) error {
 	logger := newLogger(os.Stderr)
 	slog.SetDefault(logger)
 
-	est, st, err := openEstate(context.Background(), *estatePath)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	a, err := app.Open(ctx, *estatePath, logger)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = st.Close() }()
-	logger.Info("estate loaded", "path", est.Path, "estate", est.ID, "store", est.Store)
+	defer func() { _ = a.Close() }()
+	logger.Info("estate loaded", "path", a.Estate.Path, "estate", a.Estate.ID, "store", a.Estate.Store)
 
 	srv := &http.Server{
-		Addr: *addr,
-		Handler: api.New(api.Deps{
-			Version: buildVersion(), Commit: buildCommit(), Logger: logger,
-			Estate: est, Store: st, Syncer: source.NewSyncer(st, est, logger),
-		}),
+		Addr:              *addr,
+		Handler:           api.New(api.Deps{Version: buildVersion(), Commit: buildCommit(), App: a}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
+	go func() {
+		if err := a.Queue.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error("queue stopped", "error", err.Error())
+		}
+	}()
 
 	errc := make(chan error, 1)
 	go func() {
@@ -173,21 +175,6 @@ func serve(args []string, _ io.Writer) error {
 	return nil
 }
 
-// openEstate loads the estate file and opens (and migrates) its store. An
-// estate is required: a process with no profile has nothing to serve and no
-// boundary to enforce.
-func openEstate(ctx context.Context, path string) (*estate.Estate, *store.Store, error) {
-	est, err := estate.Load(path)
-	if err != nil {
-		return nil, nil, fmt.Errorf("no usable estate file (set --estate or CODEDRIP_ESTATE): %w", err)
-	}
-	st, err := store.Open(ctx, est.Store)
-	if err != nil {
-		return nil, nil, err
-	}
-	return est, st, nil
-}
-
 func sourcesCmd(args []string, stdout io.Writer) error {
 	const sub = "usage: codedrip sources sync [--estate PATH]"
 	if len(args) == 0 || args[0] != "sync" {
@@ -201,13 +188,13 @@ func sourcesCmd(args []string, stdout io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	est, st, err := openEstate(ctx, *estatePath)
+	a, err := app.Open(ctx, *estatePath, newLogger(os.Stderr))
 	if err != nil {
 		return err
 	}
-	defer func() { _ = st.Close() }()
+	defer func() { _ = a.Close() }()
 
-	results, err := source.NewSyncer(st, est, newLogger(os.Stderr)).Sync(ctx)
+	results, err := a.Syncer.Sync(ctx)
 	if err != nil {
 		return err
 	}

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Einlanzerous/codedrip/internal/app"
 	"github.com/Einlanzerous/codedrip/internal/estate"
 	"github.com/Einlanzerous/codedrip/internal/source"
 	"github.com/Einlanzerous/codedrip/internal/store"
@@ -39,6 +40,10 @@ type Deps struct {
 	// ProviderStatus reports which providers answer right now. Nil means
 	// providers are reported as not checked.
 	ProviderStatus func(ctx context.Context) map[string]ProviderStatus
+
+	// App is the wired process. When set, New fills the fields above from it;
+	// handlers that need the queue, the router or the redactor read it here.
+	App *app.App
 }
 
 type api struct {
@@ -53,6 +58,18 @@ func New(deps Deps) http.Handler {
 	}
 	if deps.Web == nil {
 		deps.Web = webui.FS()
+	}
+	if deps.App != nil {
+		deps.Logger = deps.App.Logger
+		deps.Estate, deps.Store, deps.Syncer = deps.App.Estate, deps.App.Store, deps.App.Syncer
+		router := deps.App.Router
+		deps.ProviderStatus = func(ctx context.Context) map[string]ProviderStatus {
+			out := map[string]ProviderStatus{}
+			for id, st := range router.Status(ctx) {
+				out[id] = ProviderStatus{Up: st.Up, Detail: st.Detail}
+			}
+			return out
+		}
 	}
 	a := &api{Deps: deps}
 
