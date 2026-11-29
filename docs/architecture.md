@@ -125,9 +125,10 @@ construct, so skipping the pass does not compile.
    last seven days, and by how few items already cover them. A free-text topic
    instead retrieves matching files with `git grep` at the pinned SHA.
 2. **Write.** The writer gets a numbered excerpt and returns facts and cards as
-   JSON. Each must name the lines it quotes, list its claims, and cite.
-3. **Check, deterministically.** The quote occurs verbatim in the file at the
-   SHA. Each citation resolves (an estate file at a SHA, or a URL that answers).
+   JSON. Each must name the first and last line (as numbered in the excerpt) it rests on, list its claims, and cite. It never copies text.
+3. **Check, deterministically.** The named line range is inside the window the
+   writer was shown, ordered, at most 25 lines and not trivial; code cuts the
+   quote from the file at the SHA. Each citation resolves (an estate file at a SHA, or a URL that answers).
    Nothing in the item trips the redaction patterns. It is not a near-duplicate
    of an existing item. The answer is one idea, within a length bound.
 4. **Check, with a second model.** A different model tags each claim `verified`
@@ -165,12 +166,23 @@ exists.
   lines a learned fact or a regenerated item used, or for the curriculum the
   window existing items cover least, favouring comment-dense regions. The
   writer is shown the prompts of earlier items from the same file.
-- **Quote matching** compares with whitespace runs collapsed, a comment marker
-  (`//`, `#`, `--`, `*`, `;`) that opens a line dropped and markdown `**`/`__`
-  dropped, on both sides. Models copy the words of a comment and lose the
-  second `//`; the words are the evidence. A changed, reordered or invented
-  word still fails. The stored quote is the file's own text for the span, and
-  `excerpt.text` is the quote with five lines either side.
+- **Quote by line range.** The writer returns `quote_start_line` and
+  `quote_end_line`, not text, because a model asked to copy lines slips (an
+  elision, a dropped word, a comment and its code reordered) and the block for
+  that wasted good items. Code cuts the quote from the redacted file at the
+  SHA, so it is verbatim by construction. `quote_match` fails a range outside
+  the shown window, inverted, over 25 lines, or whose text is blank or bare
+  punctuation. Its detail reads "lines 27-30 of path at sha". `excerpt.text` is
+  the quote with five lines either side. Because the quote is always real, the
+  second-model check carries the weight of "do these lines support the claims";
+  an item whose every claim is inferred lands `proposed` with a `claims` warning
+  saying none is supported by the quoted lines.
+- **Quote matching (fallback)** runs only when no range is given but a quote is
+  (an edit, or a model that ignores the range). It compares with whitespace runs
+  collapsed, a comment marker (`//`, `#`, `--`, `*`, `;`) that opens a line
+  dropped and markdown `**`/`__` dropped, on both sides. A changed, reordered or
+  invented word still fails. The stored quote is the file's own text for the
+  span. A draft with neither fails the check.
 - **Citations.** The item's own file is always citation 0. An estate citation
   must exist at the SHA in the same source. A web citation must be https, and
   every address its host resolves to must be public (not loopback, private,

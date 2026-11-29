@@ -303,7 +303,7 @@ func (s *Service) Edit(ctx context.Context, id string, p Patch) (domain.Item, er
 		return it, err
 	}
 	near := window{it.Excerpt.StartLine, it.Excerpt.EndLine}
-	setCheck(&it, checkQuote(f, near, it.Excerpt.Quote, &it.Excerpt))
+	setCheck(&it, checkQuote(f, near, it.Excerpt.Quote, 0, 0, &it.Excerpt))
 	setCheck(&it, s.checkSecrets(&it))
 	dup, err := s.checkDuplicate(ctx, &it, nil)
 	if err != nil {

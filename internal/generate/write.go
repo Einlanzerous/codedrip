@@ -18,15 +18,21 @@ const (
 
 // draft is one item as the writer returns it, before any check.
 type draft struct {
-	Type      string          `json:"type"`
-	Kind      string          `json:"kind"`
-	Domain    string          `json:"domain"`
-	Concept   string          `json:"concept"`
-	Prompt    string          `json:"prompt"`
-	Answer    string          `json:"answer"`
-	Quote     string          `json:"quote"`
-	Claims    []draftClaim    `json:"claims"`
-	Citations []draftCitation `json:"citations"`
+	Type    string `json:"type"`
+	Kind    string `json:"kind"`
+	Domain  string `json:"domain"`
+	Concept string `json:"concept"`
+	Prompt  string `json:"prompt"`
+	Answer  string `json:"answer"`
+	// QuoteStartLine and QuoteEndLine are the lines of the numbered excerpt the
+	// item rests on; code cuts the quote from the file. Quote is the older way,
+	// kept for an edit or a model that ignores the range, and is matched
+	// verbatim only when no range is given.
+	QuoteStartLine int             `json:"quote_start_line"`
+	QuoteEndLine   int             `json:"quote_end_line"`
+	Quote          string          `json:"quote"`
+	Claims         []draftClaim    `json:"claims"`
+	Citations      []draftCitation `json:"citations"`
 }
 
 type draftClaim struct {
@@ -56,15 +62,18 @@ var writerSchema = mustJSON(map[string]any{
 			"type": "array",
 			"items": map[string]any{
 				"type":     "object",
-				"required": []string{"type", "kind", "domain", "concept", "quote", "prompt", "answer", "claims", "citations"},
+				"required": []string{"type", "kind", "domain", "concept", "quote_start_line", "quote_end_line", "prompt", "answer", "claims", "citations"},
 				"properties": map[string]any{
 					"type":    map[string]any{"type": "string", "enum": []string{"fact", "card"}},
 					"kind":    map[string]any{"type": "string", "enum": append([]string{"none"}, cardKinds...)},
 					"domain":  map[string]any{"type": "string", "enum": domain.Domains},
 					"concept": map[string]any{"type": "string"},
-					"quote":   map[string]any{"type": "string"},
-					"prompt":  map[string]any{"type": "string"},
-					"answer":  map[string]any{"type": "string"},
+					// Line numbers, not text: a model that must copy text gets
+					// it slightly wrong, and a wrong copy blocks a good item.
+					"quote_start_line": map[string]any{"type": "integer"},
+					"quote_end_line":   map[string]any{"type": "integer"},
+					"prompt":           map[string]any{"type": "string"},
+					"answer":           map[string]any{"type": "string"},
 					"claims": map[string]any{
 						"type": "array",
 						"items": map[string]any{
@@ -110,8 +119,8 @@ How to write:
 - Annotate, do not free-associate. Say what these lines do and what they show about the system. Prefer something a reader would only know from this file over general knowledge they could find anywhere.
 - One idea per item. If you have two ideas, write two items or drop one.
 - A fact has a front (prompt) and a back (answer). The front is a single surprising, concrete statement about this system, at most 30 words; it is a statement, never a question. Keep the numbers, names, ports, paths and values from the excerpt. The back says why it matters in at most 50 words.
-- A card has a question (prompt) and an answer. The question must be answerable from memory by someone who studied the quoted lines; ask about this system, not about the technology in general. The answer is under 60 words. Pick its kind: recall (a name, value or rule), explain_why (the reason for a choice), spot_risk (what breaks or leaks if it changes), trace_path (how a request or value flows), trade_off (what was given up). For a fact, kind is "none".
-- quote: copy one to twelve consecutive lines (or part of one line) of the excerpt character for character, top to bottom in the order they appear in the file: when a comment sits above the code it explains, the comment comes first in the quote. Keep comment markers such as // and #, markdown such as ** and backticks, and punctuation. Do not include the line numbers or the "| " separator. Do not paraphrase, reorder, fix, shorten with "...", or join lines from different places. The quote is the evidence; pick the lines the item rests on, usually a comment that explains a choice together with the code it explains.
+- A card has a question (prompt) and an answer. The question must be answerable from memory by someone who studied the lines you chose; ask about this system, not about the technology in general. The answer is under 60 words. Pick its kind: recall (a name, value or rule), explain_why (the reason for a choice), spot_risk (what breaks or leaks if it changes), trace_path (how a request or value flows), trade_off (what was given up). For a fact, kind is "none".
+- quote_start_line and quote_end_line: the first and last line number, as shown in the excerpt, of the smallest contiguous range of lines the item's claims rest on, usually one to twelve lines and never more than twenty-five. Do not copy any text; the lines are cut from the file for you. When a comment sits above the code it explains, start at the comment. Pick the lines the item is about, usually a comment that explains a choice together with the code it explains, not a nearby heading or a blank line. Every claim must be stated by, or follow plainly from, those lines.
 - claims: list each factual statement the prompt and answer make, one sentence each. basis "excerpt" when the quoted lines or the rest of the excerpt state it; basis "citation" when one of your citations states it (give its index); basis "none" when it is your own knowledge or reading between the lines. Separate what the source says from what it implies: an implication is basis "none", and that is fine. citation is -1 unless basis is "citation".
 - citations: optional. A web citation is a primary source you know exists at exactly that https URL, such as the vendor's own documentation page. Never invent or guess a URL; when unsure, leave the citation out and give claims about the vendor's behaviour basis "none". An estate citation is another file of this same repository that the excerpt names, given by its path. For a web citation path is ""; for an estate citation url is "".
 - domain: Security, Architecture, Networking, Data, or Release & ops.
