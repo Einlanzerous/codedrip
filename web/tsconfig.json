@@ -17,5 +17,5 @@
     },
     "types": ["vite/client", "node"]
   },
-  "include": ["src/**/*.ts", "src/**/*.vue", "env.d.ts", "vite.config.ts"]
+  "include": ["src/**/*.ts", "src/**/*.vue", "env.d.ts", "vite.config.ts", "build/**/*.ts", "dev/**/*.ts"]
 }

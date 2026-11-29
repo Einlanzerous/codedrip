@@ -212,8 +212,16 @@ writing from the model's memory.
 ```
 
 A grid cell is the average FSRS retrievability of the approved cards for that
-service and domain, or `null` where there are none (a gap). `gaps` is the
-transcript-mined list; it is empty until the transcript source exists.
+service and domain that have been reviewed at least once, or `null` where there
+are none to average: no approved cards (a gap), or only cards never reviewed
+(those count as new in `due`). A cell mixing reviewed and new cards averages the
+reviewed ones. Rows are the services with any approved card, sorted by name.
+`concepts` and `services` count approved cards. `drift` lists the newest drift
+event of each file in the last 30 days that still has stale cards, at most 10.
+`authorship` is sorted by AI share, highest first. `gaps` is the transcript-mined
+list; it is empty until the transcript source exists.
+
+A concept's `recall` is `null` when none of its cards has been reviewed.
 
 `GET /api/v1/concepts` returns
 `{"items": [{"concept": "...", "service": "...", "domain": "...", "cards": 3, "recall": 0.71}], "total": n}`.

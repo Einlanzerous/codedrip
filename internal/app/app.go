@@ -15,6 +15,7 @@ import (
 	"github.com/Einlanzerous/codedrip/internal/provider"
 	"github.com/Einlanzerous/codedrip/internal/queue"
 	"github.com/Einlanzerous/codedrip/internal/redact"
+	"github.com/Einlanzerous/codedrip/internal/review"
 	"github.com/Einlanzerous/codedrip/internal/source"
 	"github.com/Einlanzerous/codedrip/internal/store"
 )
@@ -31,6 +32,8 @@ type App struct {
 	// Generate is generation, grounding and the Triage actions; it registers
 	// the generate and check job handlers on Queue.
 	Generate *generate.Service
+	// Review is FSRS scheduling and stats; it registers the grade handler.
+	Review *review.Service
 }
 
 // Open loads the estate file, opens and migrates its store, and wires the
@@ -60,8 +63,6 @@ func Open(ctx context.Context, estatePath string, logger *slog.Logger) (*App, er
 	syncer.SetContentFilter(generate.Redacted(red))
 	router := provider.NewRouter(providers, est.Routing)
 	q := queue.New(st, queue.Options{Logger: logger})
-	gen := generate.New(generate.Options{Estate: est, Store: st, Syncer: syncer, Redactor: red,
-		Router: router, Queue: q, Logger: logger})
 	return &App{
 		Logger:   logger,
 		Estate:   est,
@@ -70,7 +71,9 @@ func Open(ctx context.Context, estatePath string, logger *slog.Logger) (*App, er
 		Redactor: red,
 		Router:   router,
 		Queue:    q,
-		Generate: gen,
+		Generate: generate.New(generate.Options{Estate: est, Store: st, Syncer: syncer, Redactor: red,
+			Router: router, Queue: q, Logger: logger}),
+		Review: review.New(review.Config{Store: st, Queue: q, Router: router, Redactor: red, Settings: est.Review}),
 	}, nil
 }
 

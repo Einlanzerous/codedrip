@@ -87,3 +87,13 @@ clean: ## Remove build artifacts
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
+
+UNIT_DIR := $(HOME)/.config/systemd/user
+
+.PHONY: install
+install: build ## Install the binary and the systemd user unit, then restart it
+	install -D -m 0755 bin/codedrip $(HOME)/.local/bin/codedrip
+	install -D -m 0644 host/codedrip.service $(UNIT_DIR)/codedrip.service
+	systemctl --user daemon-reload
+	systemctl --user enable codedrip.service
+	systemctl --user restart codedrip.service
