@@ -67,10 +67,11 @@ func buildCommit() *string {
 // commands is the subcommand table. Later tickets register `sources`,
 // `providers` and `generate` here; nothing else in main needs to change.
 var commands = map[string]func(args []string, stdout io.Writer) error{
-	"serve":   serve,
-	"sources": sourcesCmd,
-	"version": versionCmd,
-	// REGISTER: providers, generate (later tickets)
+	"serve":     serve,
+	"sources":   sourcesCmd,
+	"providers": providersCmd,
+	"version":   versionCmd,
+	// REGISTER: generate (later tickets)
 }
 
 const usage = "usage: codedrip <serve|sources|version>\n  codedrip serve [--estate PATH] [--addr ADDR]\n  codedrip sources sync [--estate PATH]"
