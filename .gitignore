@@ -1,0 +1,26 @@
+/bin/
+/codedrip
+*.test
+/coverage.out
+
+# Local copies of the Claude Design source, for reference while building.
+# The design lives in Claude Design; do not commit it.
+/design-ref/
+
+# Estate profiles and stores are per-owner data, never repository content.
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+/estate.yaml
+
+node_modules/
+*.local
+.env
+.env.*
+!.env.example
+
+# Web build. dist/ is built into the Go embed; only .gitkeep is tracked so
+# go:embed compiles before the first build.
+/internal/webui/dist/*
+!/internal/webui/dist/.gitkeep

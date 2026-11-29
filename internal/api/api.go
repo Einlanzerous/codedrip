@@ -1,0 +1,158 @@
+// Package api is CodeDrip's HTTP surface: /healthz, the JSON API under /api/,
+// and the embedded web app behind a SPA fallback.
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/Einlanzerous/codedrip/internal/webui"
+)
+
+// Deps is what the handlers need. Later tickets add the store, the estate and
+// the providers here.
+type Deps struct {
+	// Version is bare semver or "dev" (PRINCIPLES §4); the caller never guesses it.
+	Version string
+	// Commit is the full 40-hex sha, or nil.
+	Commit *string
+	Logger *slog.Logger
+	// Web is the built app. Nil means the embedded one (webui.FS()).
+	Web fs.FS
+}
+
+type api struct {
+	Deps
+}
+
+// New returns the router. /healthz and the /api/ catch-all are registered
+// ahead of the SPA, so neither can ever be answered with the shell.
+func New(deps Deps) http.Handler {
+	if deps.Logger == nil {
+		deps.Logger = slog.New(slog.NewJSONHandler(io.Discard, nil))
+	}
+	if deps.Web == nil {
+		deps.Web = webui.FS()
+	}
+	a := &api{Deps: deps}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", a.healthz)
+	// Register /api/ routes here, above the catch-all.
+	mux.HandleFunc("/api/", a.apiNotFound)
+	mux.Handle("/", a.spa())
+	return mux
+}
+
+type health struct {
+	Status  string  `json:"status"`
+	Version string  `json:"version"`
+	SHA     *string `json:"sha"`
+}
+
+func (a *api) healthz(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, health{Status: "ok", Version: a.Version, SHA: a.Commit})
+}
+
+// apiNotFound keeps an unmatched /api/ request from falling through to the SPA.
+func (a *api) apiNotFound(w http.ResponseWriter, _ *http.Request) {
+	writeError(w, http.StatusNotFound, "not_found", "no such API route")
+}
+
+type errorBody struct {
+	Error errorDetail `json:"error"`
+}
+
+type errorDetail struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func writeError(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, errorBody{Error: errorDetail{Code: code, Message: msg}})
+}
+
+// spa serves a file from the build as itself and any other path as index.html,
+// so vue-router can route it. Under /assets/ a missing file is a 404: answering
+// a stale script URL with HTML would only fail later, and more confusingly.
+func (a *api) spa() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if name == "" || name == "index.html" {
+			a.shell(w)
+			return
+		}
+		if a.serveFile(w, r, name) {
+			return
+		}
+		if strings.HasPrefix(name, "assets/") {
+			w.Header().Set("Cache-Control", "no-store")
+			http.NotFound(w, r)
+			return
+		}
+		a.shell(w)
+	})
+}
+
+// shell serves index.html, or 503 when there is no build.
+func (a *api) shell(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-cache")
+	body, err := fs.ReadFile(a.Web, "index.html")
+	if err != nil {
+		http.Error(w, "web UI not built (run make web-build)", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(body)
+}
+
+// serveFile writes name from the build if it is a regular file there, and
+// reports whether it did.
+func (a *api) serveFile(w http.ResponseWriter, r *http.Request, name string) bool {
+	if !fs.ValidPath(name) {
+		return false
+	}
+	f, err := a.Web.Open(name)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			a.Logger.Error("opening a web file failed", "error", err)
+		}
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		return false
+	}
+	rs, ok := f.(io.ReadSeeker)
+	if !ok {
+		return false
+	}
+	if strings.HasPrefix(name, "assets/") {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+	}
+	// A zero modtime keeps Last-Modified off; the hash in the name is the version.
+	http.ServeContent(w, r, name, time.Time{}, rs)
+	return true
+}

@@ -1,0 +1,52 @@
+name: ci
+
+# One job: `make verify`, the same gate a developer runs (web type-check, lint
+# and tests, the web build, gofmt, vet, golangci-lint, go test -race).
+#
+# Runs on GitHub-hosted `ubuntu-latest` because no self-hosted runner is
+# registered for this repo yet. To move to the homelab host, the operator
+# registers a codedrip runner under ~/runners/codedrip/ and changes `runs-on`
+# to `self-hosted`. That runner has no login shell, so the setup steps below
+# must keep putting go and bun on PATH (setup-go and setup-bun do it, and the
+# `command -v` step proves it).
+#
+# The job name is stable so a ruleset can require it later.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: verify (web check, build, vet, lint, test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+      - name: Verify the toolchain is on PATH
+        run: |
+          command -v go && go version
+          command -v bun && bun --version
+      # make lint runs golangci-lint from PATH; this step only installs it.
+      - uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2.12.2
+          install-only: true
+      - name: make verify
+        run: make verify

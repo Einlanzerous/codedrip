@@ -1,0 +1,18 @@
+:root {
+  --ground: #18211f;
+  --panel: #1c2623;
+  --panel-2: #212c29;
+  --raised: #29352f;
+  --line: #34423d;
+  --line-soft: #2c3833;
+  --text: #eef2ec;
+  --text-2: #c9d1db;
+  --muted: #9ba5b3;
+  --accent: #38c8ff;
+  --on-accent: #04131c;
+
+  /* Fonts are self-hosted later; until then the stacks fall back to system faces. */
+  --font-heading: 'Space Grotesk', system-ui, sans-serif;
+  --font-body: 'Inter', system-ui, sans-serif;
+  --font-code: 'JetBrains Mono', ui-monospace, monospace;
+}

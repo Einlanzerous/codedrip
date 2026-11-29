@@ -1,0 +1,65 @@
+name: Release Please
+
+# Automated releases. Release Please watches conventional commits on main and
+# maintains a release PR (version bump + CHANGELOG). Merging that PR creates
+# the tag and the GitHub Release. No hand-cut tags. (A release-binary workflow
+# is a later ticket.)
+#
+# release-please reads the commit, not the branch name, which is why every
+# commit carries its conventional type (PRINCIPLES §3).
+
+on:
+  push:
+    branches:
+      - main
+
+# GITHUB_TOKEN is never used: release-please-action is given the GitHub App
+# token explicitly (its `token` input overrides the default), and
+# create-github-app-token authenticates with the App key. So the job needs no
+# token permissions at all.
+permissions: {}
+
+# Nothing here touches the host: the steps are a shell gate and two JS actions,
+# and the App token is minted per run.
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The release bot's GitHub App credentials (RELEASE_BOT_APP_ID /
+      # RELEASE_BOT_PRIVATE_KEY, Signet-managed from the `imperium-loop`
+      # project) are not yet fanned out to this repo. Until they are, the job
+      # skips cleanly with a notice instead of failing every push to main.
+      # Falling back to GITHUB_TOKEN is NOT an option: events it raises don't
+      # trigger other workflows, so the release PR would never run CI and the
+      # tag would never trigger a release build.
+      - name: Check for the release bot's credentials
+        id: gate
+        env:
+          APP_ID: ${{ secrets.RELEASE_BOT_APP_ID }}
+          PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+        run: |
+          if [ -z "$APP_ID" ] || [ -z "$PRIVATE_KEY" ]; then
+            echo "::notice title=release-please skipped::RELEASE_BOT_APP_ID / RELEASE_BOT_PRIVATE_KEY are not set on this repo; no release PR is maintained until they are."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Mint a short-lived installation token from the GitHub App so the release
+      # PR and tag are created by the App identity rather than GITHUB_TOKEN (see
+      # above for why that matters).
+      - name: Mint GitHub App token
+        id: app-token
+        if: steps.gate.outputs.ready == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+
+      - uses: googleapis/release-please-action@v4
+        if: steps.gate.outputs.ready == 'true'
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
