@@ -64,8 +64,9 @@ func buildCommit() *string {
 // commands is the subcommand table. Later tickets register `sources`,
 // `providers` and `generate` here; nothing else in main needs to change.
 var commands = map[string]func(args []string, stdout io.Writer) error{
-	"serve":   serve,
-	"version": versionCmd,
+	"serve":     serve,
+	"version":   versionCmd,
+	"providers": providersCmd,
 	// REGISTER: sources, providers, generate (later tickets)
 }
 
