@@ -1,0 +1,21 @@
+# CodeDrip, home estate. A systemd USER unit: it runs as the owner because the
+# Claude Code provider and the git mirrors use the owner's own login and SSH
+# key, which a container or a system unit would not have.
+[Unit]
+Description=CodeDrip (home estate)
+Documentation=https://github.com/Einlanzerous/codedrip/blob/main/docs/running.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/codedrip serve --estate %h/.codedrip/estate.yaml --addr :4022
+# claude lives in ~/.local/bin; git and ssh in the system path.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=5
+# A model call can run for minutes; give in-flight work time to return its job
+# to the queue before the process is killed.
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target
