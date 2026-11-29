@@ -28,6 +28,10 @@ type Syncer struct {
 	log   *slog.Logger
 	repos map[string]*Repo
 	mu    sync.Mutex
+	// content turns a file as stored into the text items are grounded in.
+	// Generation grounds quotes in redacted text, so Reverify must compare
+	// against the same transform or a quote with a placeholder never matches.
+	content func(string) string
 }
 
 // NewSyncer builds a syncer over the estate's sources.
@@ -38,6 +42,11 @@ func NewSyncer(st *store.Store, est *estate.Estate, log *slog.Logger) *Syncer {
 	}
 	return &Syncer{store: st, est: est, log: log, repos: repos}
 }
+
+// SetContentFilter sets the transform Reverify applies to a file before it
+// looks for the quote. Call it before the syncer is used; nil means the raw
+// file. A function value keeps the redact package out of this one.
+func (s *Syncer) SetContentFilter(f func(string) string) { s.content = f }
 
 // Repo returns the repository of a configured source.
 func (s *Syncer) Repo(id string) (*Repo, bool) {
@@ -280,6 +289,9 @@ func (s *Syncer) Reverify(ctx context.Context, item domain.Item) (domain.Item, e
 		return item, err
 	}
 	content := string(data)
+	if s.content != nil {
+		content = s.content(content)
+	}
 	if x.Quote == "" || !strings.Contains(content, x.Quote) {
 		return item, ErrQuoteGone
 	}

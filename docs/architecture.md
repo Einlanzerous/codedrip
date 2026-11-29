@@ -139,6 +139,88 @@ regenerated or rejected and cannot be approved; the API refuses, not just the
 UI. Inferred claims do not block. They are shown as inferred wherever the item
 is shown.
 
+### How the pipeline runs
+
+Every model call is a queue job; no HTTP handler calls a provider. A
+`generate` job picks the excerpt, calls the writer and runs the deterministic
+checks. A draft that fails one is stored at once as `blocked` with an empty
+`checked_by` (it was never model-checked, and its claims stay `inferred`). Each
+other draft gets its own `check` job, and the item is created only when that
+job lands it, with `written_by` and `checked_by` set and different. With no
+checker other than the writer available, the check job waits and no item
+exists.
+
+- **Pick.** A curriculum file scores `(ai_commits/commits + 0.2) x recency x
+  1/(1 + items already grounded in it)`, recency 3x inside seven days and
+  1.5x inside thirty. Files under ten lines are skipped, as are files an open
+  generate job already writes from. Picks go round-robin across sources, best
+  file first, so every service gets coverage. A topic is split into search
+  terms, grepped at each source's pinned SHA, and files are ranked by the
+  distinct terms they hold (rarer terms weigh more). A file must hold two terms
+  to count. No match fails the job; nothing is written from memory.
+- **Excerpt.** The file is read at the synced SHA and redacted first. The
+  redacted text is what the writer sees, what the quote is matched against and
+  what is stored, so a secret cannot reach a prompt or the store. Files over
+  180 lines are windowed to 150: around the densest topic hits, around the
+  lines a learned fact or a regenerated item used, or for the curriculum the
+  window existing items cover least, favouring comment-dense regions. The
+  writer is shown the prompts of earlier items from the same file.
+- **Quote matching** compares with whitespace runs collapsed, a comment marker
+  (`//`, `#`, `--`, `*`, `;`) that opens a line dropped and markdown `**`/`__`
+  dropped, on both sides. Models copy the words of a comment and lose the
+  second `//`; the words are the evidence. A changed, reordered or invented
+  word still fails. The stored quote is the file's own text for the span, and
+  `excerpt.text` is the quote with five lines either side.
+- **Citations.** The item's own file is always citation 0. An estate citation
+  must exist at the SHA in the same source. A web citation must be https, and
+  every address its host resolves to must be public (not loopback, private,
+  link-local, CGNAT or a ULA), checked before the request and again at dial
+  time; it must answer 2xx. A refused, non-https, non-2xx or unknown-host URL
+  fails the check. A timeout only warns, and that citation supports nothing.
+  The visible text of each resolved citation (capped, cut to the parts that
+  share words with the item) goes to the checker, delimited as untrusted.
+- **Duplicates** are the cosine similarity of word and word-pair counts against
+  proposed, approved, stale and flagged items of the same service and type, and
+  against the other drafts of the same run; 0.8 or more fails. Blocked items are
+  not compared against, so a blocked duplicate cannot block its original.
+- **Length.** A card answer warns over 60 words and fails over 90; a prompt
+  warns over 40 and fails over 60; a fact's "why it matters" uses the card
+  answer bounds.
+- **The checker** sees the stored excerpt, not the writer's whole window, so a
+  claim it verifies is visible to the reader in the grounding pane. Code then
+  enforces what the checker may not decide: a claim the writer rested on a
+  citation that did not resolve is `inferred` whatever the checker says; a
+  claim with no basis is `verified` only when the checker points at the
+  excerpt; a claim the checker skipped is `inferred`.
+
+### When an item lands
+
+A **card** always lands `proposed` and waits for the owner in Triage. A
+**fact** lands `approved`, straight into the Today deck, only when every check
+passed (no warning) and no claim is inferred; that is what its VERIFIED badge
+means. Any other fact lands `proposed`. Approval sets `approved_at` and creates
+no schedule: a card with no schedule row is a new card, and the review package
+schedules it at its first rating.
+
+Editing re-runs the quote, secrets, duplicate and length checks (citations
+cannot be edited, so their row is kept). An edit that fails blocks the item. A
+blocked item an edit fixes was never model-checked, so it stays blocked and
+goes to a check job, which moves it to `proposed`. Regenerating writes the item
+again from its file at the current SHA and rejects the old one when the new one
+lands. "Learn this" sends an approved fact through the same pipeline as a card
+grounded in the fact's lines.
+
+Re-verifying a stale item compares its quote against the file redacted the same
+way generation reads it; the syncer is given the redactor's transform.
+
+### The schedule
+
+`serve` syncs the sources at startup and hourly (drift runs inside sync) and
+runs the daily generation at `generation.daily_at` local time: enough
+curriculum jobs, two facts and two cards each, to aim at `facts_per_run` and
+`cards_per_run`. A run is skipped while an earlier run's generate jobs are
+still open. A run missed while the process was down is not caught up.
+
 ## Review
 
 Approved cards get an FSRS schedule from go-fsrs. The review queue is the due
