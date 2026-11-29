@@ -1,9 +1,7 @@
 package api
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 
 	"github.com/Einlanzerous/codedrip/internal/domain"
@@ -24,11 +22,9 @@ func (a *api) registerReview(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/concepts", a.concepts)
 }
 
-// readBody decodes an optional JSON object body into v. An empty body leaves v
-// untouched; anything else that does not parse is a bad request.
-func readBody(w http.ResponseWriter, r *http.Request, v any) bool {
-	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(v)
-	if err != nil && !errors.Is(err, io.EOF) {
+// decodeBody is readBody answering a bad request itself.
+func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := readBody(r, v); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "the request body is not valid JSON for this route")
 		return false
 	}
@@ -62,7 +58,7 @@ func (a *api) reviewSuggest(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Answer string `json:"answer"`
 	}
-	if !readBody(w, r, &body) {
+	if !decodeBody(w, r, &body) {
 		return
 	}
 	job, err := a.Review.Suggest(r.Context(), r.PathValue("id"), body.Answer)
@@ -79,7 +75,7 @@ func (a *api) reviewRate(w http.ResponseWriter, r *http.Request) {
 		Answer    string        `json:"answer"`
 		Suggested domain.Rating `json:"suggested"`
 	}
-	if !readBody(w, r, &body) {
+	if !decodeBody(w, r, &body) {
 		return
 	}
 	sch, rev, err := a.Review.Rate(r.Context(), r.PathValue("id"), body.Rating, body.Answer, body.Suggested, a.Review.Now())
@@ -94,7 +90,7 @@ func (a *api) flagItem(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Reason string `json:"reason"`
 	}
-	if !readBody(w, r, &body) {
+	if !decodeBody(w, r, &body) {
 		return
 	}
 	it, err := a.Review.Flag(r.Context(), r.PathValue("id"), body.Reason)

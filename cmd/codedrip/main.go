@@ -63,17 +63,17 @@ func buildCommit() *string {
 	return &c
 }
 
-// commands is the subcommand table. Later tickets register `sources`,
-// `providers` and `generate` here; nothing else in main needs to change.
+// commands is the subcommand table; nothing else in main needs to change to
+// add one.
 var commands = map[string]func(args []string, stdout io.Writer) error{
 	"serve":     serve,
 	"sources":   sourcesCmd,
 	"providers": providersCmd,
 	"version":   versionCmd,
-	// REGISTER: generate (later tickets)
+	"generate":  generateCmd,
 }
 
-const usage = "usage: codedrip <serve|sources|version>\n  codedrip serve [--estate PATH] [--addr ADDR]\n  codedrip sources sync [--estate PATH]"
+const usage = "usage: codedrip <serve|sources|providers|generate|version>\n  codedrip serve [--estate PATH] [--addr ADDR]\n  codedrip sources sync [--estate PATH]\n  codedrip providers check [--estate PATH]\n  " + generateUsage
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
@@ -154,6 +154,8 @@ func serve(args []string, _ io.Writer) error {
 			logger.Error("queue stopped", "error", err.Error())
 		}
 	}()
+	// Sync at startup and hourly, and the daily generation run.
+	go a.Generate.Schedule(ctx)
 
 	errc := make(chan error, 1)
 	go func() {

@@ -82,6 +82,7 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("GET /healthz", a.healthz)
 	// Register /api/ routes here, above the catch-all.
 	a.registerEstate(mux)
+	a.registerItems(mux)
 	a.registerReview(mux)
 	mux.HandleFunc("/api/", a.apiNotFound)
 	mux.Handle("/", a.spa())
