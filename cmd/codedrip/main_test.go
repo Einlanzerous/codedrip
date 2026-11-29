@@ -66,6 +66,29 @@ func TestSourcesSync(t *testing.T) {
 	}
 }
 
+func TestGenerateRefusesBeforeQueueing(t *testing.T) {
+	good, root := tempRepo(t), t.TempDir()
+	p := filepath.Join(root, "estate.yaml")
+	if err := os.WriteFile(p, []byte("estate: t\nsources:\n  - { id: good, path: "+good+" }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := run([]string{"sources", "sync", "--estate", p}, &out); err != nil {
+		t.Fatal(err)
+	}
+	// a.go is one line, so the curriculum has nothing to pick.
+	if err := run([]string{"generate", "--estate", p}, &out); err == nil || !strings.Contains(err.Error(), "no synced file") {
+		t.Fatalf("curriculum: %v", err)
+	}
+	if err := run([]string{"generate", "--estate", p, "--topic", "x", "--source", "good", "--path", "a.go"}, &out); err == nil ||
+		!strings.Contains(err.Error(), "not both") {
+		t.Fatalf("topic and file: %v", err)
+	}
+	if err := run([]string{"generate", "--estate", p, "extra"}, &out); err == nil || !strings.Contains(err.Error(), "usage") {
+		t.Fatalf("stray argument: %v", err)
+	}
+}
+
 func TestBuildVersion(t *testing.T) {
 	defer func(v string) { version = v }(version)
 	for in, want := range map[string]string{
