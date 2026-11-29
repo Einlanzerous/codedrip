@@ -16,6 +16,7 @@ import (
 
 	"github.com/Einlanzerous/codedrip/internal/app"
 	"github.com/Einlanzerous/codedrip/internal/estate"
+	"github.com/Einlanzerous/codedrip/internal/review"
 	"github.com/Einlanzerous/codedrip/internal/source"
 	"github.com/Einlanzerous/codedrip/internal/store"
 	"github.com/Einlanzerous/codedrip/internal/webui"
@@ -44,6 +45,9 @@ type Deps struct {
 	// App is the wired process. When set, New fills the fields above from it;
 	// handlers that need the queue, the router or the redactor read it here.
 	App *app.App
+	// Review serves the queue, ratings, stats and today routes. Filled from App
+	// when that is set.
+	Review *review.Service
 }
 
 type api struct {
@@ -62,6 +66,7 @@ func New(deps Deps) http.Handler {
 	if deps.App != nil {
 		deps.Logger = deps.App.Logger
 		deps.Estate, deps.Store, deps.Syncer = deps.App.Estate, deps.App.Store, deps.App.Syncer
+		deps.Review = deps.App.Review
 		router := deps.App.Router
 		deps.ProviderStatus = func(ctx context.Context) map[string]ProviderStatus {
 			out := map[string]ProviderStatus{}
@@ -77,6 +82,7 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("GET /healthz", a.healthz)
 	// Register /api/ routes here, above the catch-all.
 	a.registerEstate(mux)
+	a.registerReview(mux)
 	mux.HandleFunc("/api/", a.apiNotFound)
 	mux.Handle("/", a.spa())
 	return mux
