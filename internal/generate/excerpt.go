@@ -50,14 +50,20 @@ func (w window) contains(line int) bool { return line >= w.start && line <= w.en
 
 // windowAround centres a window on a line range, clamped to the file.
 func (f fileText) windowAround(start, end int) window {
+	return f.windowSized(start, end, windowLines, wholeFileLines)
+}
+
+// windowSized centres a window of size lines on a line range, clamped to the
+// file; a file of whole lines or fewer is shown entire.
+func (f fileText) windowSized(start, end, size, whole int) window {
 	n := len(f.lines)
-	if n <= wholeFileLines {
+	if n <= whole {
 		return window{1, max(n, 1)}
 	}
 	mid := (start + end) / 2
-	s := max(1, mid-windowLines/2)
-	e := min(n, s+windowLines-1)
-	s = max(1, e-windowLines+1)
+	s := max(1, mid-size/2)
+	e := min(n, s+size-1)
+	s = max(1, e-size+1)
 	return window{s, e}
 }
 

@@ -109,6 +109,11 @@ func New(st Store, opt Options) *Queue {
 	}
 }
 
+// MaxAttempts is how many times a failing job runs before it is failed. A
+// handler that has to tell the user a job is over reads it to know whether the
+// attempt it is on is the last.
+func (q *Queue) MaxAttempts() int { return q.opt.MaxAttempts }
+
 // Handle registers the handler for a job kind. Register before Run.
 func (q *Queue) Handle(kind domain.JobKind, h Handler) {
 	q.mu.Lock()
