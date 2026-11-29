@@ -3,7 +3,10 @@
 // docs/api.md is these structs.
 package domain
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Sensitivity orders how far a source's content may travel. A job carries the
 // highest sensitivity of anything it quotes.
@@ -285,8 +288,8 @@ type Job struct {
 	State       JobState    `json:"state"`
 	Sensitivity Sensitivity `json:"sensitivity"`
 	// Payload and Result are kind-specific JSON.
-	Payload []byte `json:"payload"`
-	Result  []byte `json:"result,omitempty"`
+	Payload json.RawMessage `json:"payload"`
+	Result  json.RawMessage `json:"result,omitempty"`
 	// Provider is the "provider/model" that ran it, empty until it runs.
 	Provider string `json:"provider,omitempty"`
 	// Redactions counts what the redaction pass stripped, by class.

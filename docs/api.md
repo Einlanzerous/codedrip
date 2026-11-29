@@ -16,6 +16,7 @@ One process serves one estate. There is no estate parameter anywhere.
   `no_provider` (no allowed model is up; the work was queued, not dropped).
 - Lists are wrapped: `{"items": [...], "total": n}`. `limit` (default 50, max
   200) and `offset` page them.
+- A `Job`'s `payload` and `result` are JSON values, not strings.
 - Model work is asynchronous. An endpoint that starts model work returns `202`
   with `{"job": Job}`. Poll `GET /api/v1/jobs/{id}` until `state` is `done` or
   `failed`. A job in `waiting` has no allowed provider up and will run when one
