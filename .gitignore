@@ -24,3 +24,7 @@ node_modules/
 # go:embed compiles before the first build.
 /internal/webui/dist/*
 !/internal/webui/dist/.gitkeep
+
+# Agent worktrees and local Claude Code state.
+/.claude/worktrees/
+/.claude/settings.local.json
