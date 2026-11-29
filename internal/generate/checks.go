@@ -125,6 +125,11 @@ func checkRange(f fileText, shown window, start, end int, x *domain.Excerpt) dom
 	fail := func(format string, a ...any) domain.Check {
 		return check(domain.CheckQuote, domain.CheckFail, fmt.Sprintf(format, a...))
 	}
+	// Keep something Triage can show and an edit can start from: the writer's
+	// lines clamped into the window, at most a quote's worth of them.
+	s := min(max(start, shown.start), shown.end)
+	e := min(max(end, s), min(shown.end, s+maxRangeLines-1))
+	x.StartLine, x.EndLine, x.Quote, x.Text = s, e, f.slice(s, e), ""
 	switch {
 	case !shown.contains(start) || !shown.contains(end):
 		return fail("lines %d-%d are outside the excerpt shown to the writer (lines %d-%d)", start, end, shown.start, shown.end)
