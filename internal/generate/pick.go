@@ -217,15 +217,30 @@ func errNoTopicMatch(topic string) error {
 	return fmt.Errorf("no estate source matches the topic %q; nothing was written", topic)
 }
 
-// topicMatches greps every synced source at its pinned SHA and ranks files by
-// how many distinct terms they contain, rarer terms counting for more, with a
-// bonus for a term in the path. A file must match at least two terms (or the
-// only one) so a common word alone cannot pull in an unrelated file.
+// topicMatches greps every synced source for a topic's terms and ranks the
+// files that hold them (see rankFiles).
 func (s *Service) topicMatches(ctx context.Context, topic string) ([]topicMatch, error) {
 	terms := topicTerms(topic)
 	if len(terms) == 0 {
 		return nil, errNoTopicMatch(topic)
 	}
+	out, err := s.rankFiles(ctx, terms, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, errNoTopicMatch(topic)
+	}
+	return out, nil
+}
+
+// rankFiles greps the synced sources at their pinned SHAs and ranks files by
+// how many distinct terms they contain, rarer terms counting for more, with a
+// bonus for a term in the path. A file must match at least two terms (or the
+// only one) so a common word alone cannot pull in an unrelated file. srcOK and
+// pathOK, when set, limit which sources and files are searched at all, so text
+// a caller may not see is never read. Chat searches through this with its scope.
+func (s *Service) rankFiles(ctx context.Context, terms []string, srcOK func(sourceID string) bool, pathOK func(sourceID, path string) bool) ([]topicMatch, error) {
 	sources, err := s.store.ListSources(ctx)
 	if err != nil {
 		return nil, err
@@ -239,18 +254,20 @@ func (s *Service) topicMatches(ctx context.Context, topic string) ([]topicMatch,
 	totalFiles := 0
 	for _, src := range sources {
 		repo, ok := s.syncer.Repo(src.ID)
-		if src.SHA == "" || !ok {
+		if src.SHA == "" || !ok || (srcOK != nil && !srcOK(src.ID)) {
 			continue
 		}
 		files, err := s.store.ListFiles(ctx, src.ID)
 		if err != nil {
 			return nil, err
 		}
-		totalFiles += len(files)
-		paths := make([]string, len(files))
-		for i, f := range files {
-			paths[i] = f.Path
+		var paths []string
+		for _, f := range files {
+			if pathOK == nil || pathOK(src.ID, f.Path) {
+				paths = append(paths, f.Path)
+			}
 		}
+		totalFiles += len(paths)
 		hits, err := repo.Grep(ctx, src.SHA, terms, paths, grepLimit)
 		if err != nil {
 			return nil, fmt.Errorf("grep %s: %w", src.ID, err)
@@ -297,9 +314,6 @@ func (s *Service) topicMatches(ctx context.Context, topic string) ([]topicMatch,
 		fh.m.score, fh.m.terms = score, len(fh.terms)
 		out = append(out, *fh.m)
 	}
-	if len(out) == 0 {
-		return nil, errNoTopicMatch(topic)
-	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].score != out[j].score {
 			return out[i].score > out[j].score
@@ -312,12 +326,19 @@ func (s *Service) topicMatches(ctx context.Context, topic string) ([]topicMatch,
 // topicWindow picks the window of the file holding the most distinct terms,
 // then the most hits.
 func topicWindow(f fileText, m topicMatch) window {
-	if len(f.lines) <= wholeFileLines {
+	return sizedTopicWindow(f, m, windowLines, wholeFileLines)
+}
+
+// sizedTopicWindow is topicWindow for a window of size lines, with a file of
+// whole lines or fewer shown entire. Chat reads smaller windows than the
+// writer does.
+func sizedTopicWindow(f fileText, m topicMatch, size, whole int) window {
+	if len(f.lines) <= whole {
 		return window{1, max(1, len(f.lines))}
 	}
-	best, bestTerms, bestHits := window{}, -1, -1
+	best, bestTerms, bestHits := window{1, min(size, len(f.lines))}, -1, -1
 	for _, line := range m.hitLines {
-		w := f.windowAround(line, line)
+		w := f.windowSized(line, line, size, whole)
 		ts := map[string]bool{}
 		hits := 0
 		for _, l := range m.hitLines {

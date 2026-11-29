@@ -234,22 +234,58 @@ A concept's `recall` is `null` when none of its cards has been reviewed.
 
 ## Chat
 
-- `GET /api/v1/threads` lists threads, newest first.
+- `GET /api/v1/threads` lists threads, newest first, as
+  `{"items": [Thread], "total": n}`.
 - `POST /api/v1/threads` with
   `{"mode": "revisit", "message": "...", "mentions": ["drydock", "construct-server/docs"], "web": false, "provider": "claude"}`
-  creates a thread and its first exchange. Returns
+  creates a thread and its first exchange. `202` with
   `{"thread": Thread, "messages": [Message, Message]}`: the user's message and a
-  `pending` assistant message. `provider` is optional and is refused with
-  `bad_request` if routing does not allow it for the mentioned sources.
+  `pending` assistant message. `mode` defaults to `explain`. The thread's title
+  is the first message on one line, cut to 70 characters.
 - `GET /api/v1/threads/{id}` returns `{"thread": Thread, "messages": [Message]}`.
-  Poll it while any message is `pending`.
-- `POST /api/v1/threads/{id}/messages` with the same body minus `mode` adds an
-  exchange.
+  Poll it while any message is `pending`. A pending answer whose job is waiting
+  for a provider stays pending; the UI's queued state is the generic one, so
+  the message carries no job id.
+- `POST /api/v1/threads/{id}/messages` with the same body (`mode` is ignored)
+  adds an exchange. `202` with `{"messages": [user Message, pending assistant
+  Message]}`. `409 conflict` while the thread's last answer is still pending.
+  A follow-up that names no source keeps the scope of the thread's latest
+  message that did (the `@source` tokens in the earlier bodies), so it does not
+  silently widen to the whole estate.
 - `POST /api/v1/threads/{id}/cards` proposes cards from the thread's last
-  answer. `202` with `{"jobs": [Job]}`.
+  finished answer: one named-file generation job for each estate file that
+  answer verified a claim in (at most three). `202` with `{"jobs": [Job]}`.
+  `409 conflict` when the answer has no verified claim from an estate file to
+  ground a card in. The cards go through the same checks and Triage as any
+  other; the writer picks its own window of the cited file.
 
-A mention is a source id, optionally followed by a path prefix. The answer is
-written from excerpts retrieved from the mentioned sources (or, with no
-mention, from a search across all sources the chosen provider may see). `web`
+A mention is a source id, optionally followed by a path prefix (`source` or
+`source/path-prefix`). An unknown source is `bad_request`. A prefix that is
+exactly a file reads that file even when no word of the question hits it. The
+answer is written from excerpts retrieved from the mentioned sources (or, with
+no mention, from a search across all sources the chosen provider may see). `web`
 allows web research and is honoured only by a provider configured with
 `web: true`.
+
+**Routing.** The job's sensitivity is the highest among the sources actually
+retrieved from, and its role is `chat`. A request is refused with `bad_request`,
+and a message saying why, when it names a `provider` that is not in the estate's
+`chat` routing list or may not see the mentioned sources, when it asks for `web`
+of a provider without `web: true`, or when `web` is on and no chat provider with
+`web: true` may see the mentioned sources. A named provider is used or the job
+waits; it is never swapped for another. With a mention and no named provider the
+sources are read and the first allowed provider that is up answers; if none is,
+the job waits. With no mention and no named provider the provider is decided
+first, for public content, and retrieval is limited to sources it may see, so a
+private source never reaches a prompt for a provider that may not see it.
+
+**The answer.** `Message.body` is plain prose (paragraphs and inline code).
+Each claim is `verified` only when code found its quote in the excerpt it named
+(same matcher as card generation; the message then gains an estate citation with
+label `path @shortsha`) or, with web on, when its URL resolves through the
+guarded fetcher (a web citation). Every other claim is `inferred` with a `note`
+saying why. `Message.sources` lists every excerpt the model was given, redacted,
+with `quote` set on those that verified a claim. When no estate source matches
+and web is off, the answer is a plain statement of that, with no claims and no
+provider, and no model is called. A job that fails after its retries marks the
+message `failed` with a readable `error`.

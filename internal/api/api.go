@@ -84,6 +84,7 @@ func New(deps Deps) http.Handler {
 	a.registerEstate(mux)
 	a.registerItems(mux)
 	a.registerReview(mux)
+	a.registerChat(mux)
 	mux.HandleFunc("/api/", a.apiNotFound)
 	mux.Handle("/", a.spa())
 	return mux
