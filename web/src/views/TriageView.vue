@@ -235,7 +235,7 @@ const loading = computed(() => list.loading.value && !items.value.length)
               <button type="button" class="btn" :disabled="busy !== null || editing" @click="startEdit">Edit</button>
               <button type="button" class="btn" :disabled="busy !== null || editing" @click="regenerate">Regenerate from source</button>
               <button type="button" class="btn" :disabled="busy !== null || editing" @click="reject">Reject</button>
-              <span class="by">Proposed by {{ modelName(selected.written_by) }} · checked by {{ modelName(selected.checked_by) }}</span>
+              <span class="by">Proposed by {{ modelName(selected.written_by) }} · {{ selected.checked_by ? `checked by ${modelName(selected.checked_by)}` : 'not checked: blocked first' }}</span>
             </div>
             <p v-if="block && queue !== 'stale'" id="approve-why" class="reason reason--bad">Cannot be approved: {{ block }}</p>
             <p v-if="message" class="msg" :class="`msg--${message.tone}`" :role="message.tone === 'error' ? 'alert' : 'status'">{{ message.text }}</p>

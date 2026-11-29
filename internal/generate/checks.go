@@ -80,10 +80,19 @@ func blockReason(c domain.Check) string {
 	return c.Title + ": " + c.Detail
 }
 
-// checkQuote grounds the item in the file: the quote must occur in the
-// redacted file at the SHA. On success it fills the excerpt's lines, quote and
-// context text from the file, never from what the model wrote.
-func checkQuote(f fileText, near window, quote string, x *domain.Excerpt) domain.Check {
+// maxRangeLines caps a writer-named range. Past it the lines no longer say
+// what the item rests on.
+const maxRangeLines = 25
+
+// checkQuote grounds the item in the file. When the writer named a line range
+// the quote is cut from the redacted file at the SHA, so it is verbatim by
+// construction and the check is about the range. Otherwise the quote text must
+// occur in the file. Either way the excerpt's lines, quote and context text
+// come from the file, never from what the model wrote.
+func checkQuote(f fileText, near window, quote string, start, end int, x *domain.Excerpt) domain.Check {
+	if start != 0 || end != 0 {
+		return checkRange(f, near, start, end, x)
+	}
 	if strings.TrimSpace(quote) == "" {
 		return check(domain.CheckQuote, domain.CheckFail, "the writer gave no quote")
 	}
@@ -109,6 +118,50 @@ func checkQuote(f fileText, near window, quote string, x *domain.Excerpt) domain
 			fmt.Sprintf("matches %s, but %d lines is more than the item can rest on", span, n))
 	}
 	return check(domain.CheckQuote, domain.CheckPass, "matches "+span)
+}
+
+// checkRange validates a writer-named range against the window it was shown.
+func checkRange(f fileText, shown window, start, end int, x *domain.Excerpt) domain.Check {
+	fail := func(format string, a ...any) domain.Check {
+		return check(domain.CheckQuote, domain.CheckFail, fmt.Sprintf(format, a...))
+	}
+	// Keep something Triage can show and an edit can start from: the writer's
+	// lines clamped into the window, at most a quote's worth of them.
+	s := min(max(start, shown.start), shown.end)
+	e := min(max(end, s), min(shown.end, s+maxRangeLines-1))
+	x.StartLine, x.EndLine, x.Quote, x.Text = s, e, f.slice(s, e), ""
+	switch {
+	case !shown.contains(start) || !shown.contains(end):
+		return fail("lines %d-%d are outside the excerpt shown to the writer (lines %d-%d)", start, end, shown.start, shown.end)
+	case start > end:
+		return fail("the line range %d-%d is inverted", start, end)
+	case end-start+1 > maxRangeLines:
+		return fail("lines %d-%d are %d lines; more than %d is not a quote", start, end, end-start+1, maxRangeLines)
+	}
+	cut := f.slice(start, end)
+	if trivialRange(cut) {
+		return fail("lines %d-%d hold nothing to ground an item (blank or only punctuation)", start, end)
+	}
+	x.Quote, x.StartLine, x.EndLine = cut, start, end
+	x.Text = f.slice(start-contextLines, end+contextLines)
+	span := fmt.Sprintf("lines %d-%d", start, end)
+	if start == end {
+		span = fmt.Sprintf("line %d", start)
+	}
+	return check(domain.CheckQuote, domain.CheckPass, fmt.Sprintf("%s of %s at %s", span, x.Path, short(x.SHA)))
+}
+
+// trivialRange is looser than trivialQuote: a real one-line setting such as
+// "port: 8080" is short but worth quoting. Blank text, bare punctuation and a
+// lone brace are not.
+func trivialRange(cut string) bool {
+	n := 0
+	for _, r := range cut {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			n++
+		}
+	}
+	return n < 4
 }
 
 // checkSecrets runs the redaction patterns over what the item would show. The

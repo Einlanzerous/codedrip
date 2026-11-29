@@ -183,5 +183,10 @@ func claimsCheck(inferred, total int) domain.Check {
 	if inferred == 0 {
 		return check(domain.CheckClaims, domain.CheckPass, fmt.Sprintf("all %d verified against fetched text", total))
 	}
+	if inferred >= total && total > 0 {
+		// The quote is always real when code cuts it, so it can point at the
+		// wrong lines; this is the visible sign of that. It warns, not blocks.
+		return check(domain.CheckClaims, domain.CheckWarn, "none of the claims is supported by the quoted lines")
+	}
 	return check(domain.CheckClaims, domain.CheckWarn, fmt.Sprintf("%d of %d inferred", inferred, total))
 }

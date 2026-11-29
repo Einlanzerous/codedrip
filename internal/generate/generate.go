@@ -157,6 +157,9 @@ type candidate struct {
 	RefTexts    map[int]string     `json:"ref_texts,omitempty"`
 	Sensitivity domain.Sensitivity `json:"sensitivity"`
 	Replaces    string             `json:"replaces,omitempty"`
+	// QuoteStart and QuoteEnd are the writer's line range, 0 when it gave none.
+	QuoteStart int `json:"quote_start,omitempty"`
+	QuoteEnd   int `json:"quote_end,omitempty"`
 	// Recheck is set for an existing item an edit unblocked: it is updated in
 	// place instead of created.
 	Recheck bool `json:"recheck,omitempty"`
@@ -447,6 +450,7 @@ func (s *Service) candidate(t *target, d draft, writer string, p genPayload) can
 	}
 	c.Item = it
 	c.Item.Excerpt.Quote = d.Quote
+	c.QuoteStart, c.QuoteEnd = d.QuoteStartLine, d.QuoteEndLine
 	return c
 }
 
@@ -461,7 +465,7 @@ func labelOr(label, fallback string) string {
 func (s *Service) deterministic(ctx context.Context, c *candidate, f fileText, near window, siblings []domain.Item) error {
 	it := &c.Item
 	it.Checks = nil
-	setCheck(it, checkQuote(f, near, it.Excerpt.Quote, &it.Excerpt))
+	setCheck(it, checkQuote(f, near, it.Excerpt.Quote, c.QuoteStart, c.QuoteEnd, &it.Excerpt))
 	setCheck(it, s.checkCitations(ctx, c))
 	setCheck(it, s.checkSecrets(it))
 	dup, err := s.checkDuplicate(ctx, it, siblings, c.Replaces)
