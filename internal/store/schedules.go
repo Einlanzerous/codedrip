@@ -132,3 +132,38 @@ func (s *Store) ReviewsSince(ctx context.Context, t time.Time) ([]domain.Review,
 	return s.queryReviews(ctx, `SELECT `+reviewCols+` FROM reviews
 		WHERE reviewed_at >= ? ORDER BY reviewed_at, id`, fmtTime(t))
 }
+
+// ListAllReviews returns every review, oldest first. The review package reads
+// the whole log to derive first reviews, history and recall; a personal deck
+// keeps it small enough that this beats a query per statistic.
+func (s *Store) ListAllReviews(ctx context.Context) ([]domain.Review, error) {
+	return s.queryReviews(ctx, `SELECT `+reviewCols+` FROM reviews ORDER BY reviewed_at, id`)
+}
+
+// RecordReview writes a card's new schedule and its review row in one
+// transaction, so a crash cannot leave a rating without its reschedule.
+func (s *Store) RecordReview(ctx context.Context, sch *domain.Schedule, r *domain.Review) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: record review: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	r.ID = idOr(r.ID)
+	r.ReviewedAt = nowIfZero(r.ReviewedAt)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schedules (`+scheduleCols+`)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(card_id) DO UPDATE SET
+			due = excluded.due, stability = excluded.stability, difficulty = excluded.difficulty,
+			elapsed_days = excluded.elapsed_days, scheduled_days = excluded.scheduled_days,
+			reps = excluded.reps, lapses = excluded.lapses, fsrs_state = excluded.fsrs_state,
+			last_review = excluded.last_review`,
+		sch.CardID, fmtTime(sch.Due), sch.Stability, sch.Difficulty, sch.ElapsedDays,
+		sch.ScheduledDays, sch.Reps, sch.Lapses, sch.FSRSState, fmtTimePtr(sch.LastReview)); err != nil {
+		return fmt.Errorf("store: record review: schedule: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO reviews (`+reviewCols+`) VALUES (?, ?, ?, ?, ?, ?)`,
+		r.ID, r.CardID, string(r.Rating), string(r.Suggested), r.Answer, fmtTime(r.ReviewedAt)); err != nil {
+		return fmt.Errorf("store: record review: review: %w", err)
+	}
+	return tx.Commit()
+}

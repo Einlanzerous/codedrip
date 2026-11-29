@@ -14,6 +14,7 @@ import (
 	"github.com/Einlanzerous/codedrip/internal/provider"
 	"github.com/Einlanzerous/codedrip/internal/queue"
 	"github.com/Einlanzerous/codedrip/internal/redact"
+	"github.com/Einlanzerous/codedrip/internal/review"
 	"github.com/Einlanzerous/codedrip/internal/source"
 	"github.com/Einlanzerous/codedrip/internal/store"
 )
@@ -27,6 +28,7 @@ type App struct {
 	Redactor *redact.Redactor
 	Router   *provider.Router
 	Queue    *queue.Queue
+	Review   *review.Service
 }
 
 // Open loads the estate file, opens and migrates its store, and wires the
@@ -49,7 +51,7 @@ func Open(ctx context.Context, estatePath string, logger *slog.Logger) (*App, er
 	if err != nil {
 		return nil, err
 	}
-	return &App{
+	a := &App{
 		Logger:   logger,
 		Estate:   est,
 		Store:    st,
@@ -57,7 +59,12 @@ func Open(ctx context.Context, estatePath string, logger *slog.Logger) (*App, er
 		Redactor: redact.New(est.Redaction),
 		Router:   provider.NewRouter(providers, est.Routing),
 		Queue:    queue.New(st, queue.Options{Logger: logger}),
-	}, nil
+	}
+	// New registers the grade handler on the queue.
+	a.Review = review.New(review.Config{
+		Store: st, Queue: a.Queue, Router: a.Router, Redactor: a.Redactor, Settings: est.Review,
+	})
+	return a, nil
 }
 
 // Close releases the store.
