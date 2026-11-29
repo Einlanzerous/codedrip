@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,6 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Einlanzerous/codedrip/internal/estate"
+	"github.com/Einlanzerous/codedrip/internal/source"
+	"github.com/Einlanzerous/codedrip/internal/store"
 	"github.com/Einlanzerous/codedrip/internal/webui"
 )
 
@@ -26,6 +30,15 @@ type Deps struct {
 	Logger *slog.Logger
 	// Web is the built app. Nil means the embedded one (webui.FS()).
 	Web fs.FS
+
+	// Estate, Store and Syncer are nil only in tests of the shell; the estate
+	// routes are registered when Estate and Store are set.
+	Estate *estate.Estate
+	Store  *store.Store
+	Syncer *source.Syncer
+	// ProviderStatus reports which providers answer right now. Nil means
+	// providers are reported as not checked.
+	ProviderStatus func(ctx context.Context) map[string]ProviderStatus
 }
 
 type api struct {
@@ -46,6 +59,7 @@ func New(deps Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.healthz)
 	// Register /api/ routes here, above the catch-all.
+	a.registerEstate(mux)
 	mux.HandleFunc("/api/", a.apiNotFound)
 	mux.Handle("/", a.spa())
 	return mux
@@ -57,7 +71,14 @@ type health struct {
 	SHA     *string `json:"sha"`
 }
 
-func (a *api) healthz(w http.ResponseWriter, _ *http.Request) {
+func (a *api) healthz(w http.ResponseWriter, r *http.Request) {
+	if a.Store != nil {
+		if err := a.Store.Ping(r.Context()); err != nil {
+			a.Logger.Error("healthz: store ping failed", "error", err.Error())
+			writeJSON(w, http.StatusServiceUnavailable, health{Status: "degraded", Version: a.Version, SHA: a.Commit})
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, health{Status: "ok", Version: a.Version, SHA: a.Commit})
 }
 
