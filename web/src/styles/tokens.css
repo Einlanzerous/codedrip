@@ -5,13 +5,40 @@
   --raised: #29352f;
   --line: #34423d;
   --line-soft: #2c3833;
+  --line-strong: #3a4a44;
+  --inset: #141b19;
   --text: #eef2ec;
   --text-2: #c9d1db;
   --muted: #9ba5b3;
-  --accent: #38c8ff;
-  --on-accent: #04131c;
+  --faint: #66756f;
 
-  /* Fonts are self-hosted later; until then the stacks fall back to system faces. */
+  /* Neon blue: primary actions, links, progress, selection. Text on it is --on-accent. */
+  --accent: #38c8ff;
+  --accent-hover: #8fe3ff;
+  --on-accent: #04131c;
+  --accent-bg: #0e2c3b;
+  --accent-bd: #1f6e94;
+  --accent-fg: #c8f1ff;
+
+  /* Amber is reserved for warnings: stale cards, INFERRED claims, Hard, fading. */
+  --amber-bg: #3a2a10;
+  --amber-fg: #ffd27a;
+  --amber-line: #5a4520;
+  --amber-text: #ffe3b0;
+
+  --ok-bg: #12332c;
+  --ok-fg: #7fe0c8;
+  --ok-line: #2e6b5d;
+  --bad-bg: #3b1d1a;
+  --bad-fg: #ffb4aa;
+  --note-bg: #10202a;
+  --note-line: #23465a;
+  --info-bg: #15253f;
+  --info-fg: #cfe0ff;
+  --info-line: #2d4a78;
+  --violet-bg: #251c40;
+  --violet-fg: #b49cff;
+
   --font-heading: 'Space Grotesk', system-ui, sans-serif;
   --font-body: 'Inter', system-ui, sans-serif;
   --font-code: 'JetBrains Mono', ui-monospace, monospace;
