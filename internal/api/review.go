@@ -16,7 +16,7 @@ func (a *api) registerReview(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/review/queue", a.reviewQueue)
 	mux.HandleFunc("POST /api/v1/review/{id}/suggest", a.reviewSuggest)
 	mux.HandleFunc("POST /api/v1/review/{id}/rate", a.reviewRate)
-	mux.HandleFunc("POST /api/v1/items/{id}/flag", a.flagItem)
+	mux.HandleFunc("POST /api/v1/items/{id}/flag", a.ownerOnly(a.flagItem))
 	mux.HandleFunc("GET /api/v1/stats", a.stats)
 	mux.HandleFunc("GET /api/v1/today", a.today)
 	mux.HandleFunc("GET /api/v1/concepts", a.concepts)
@@ -46,7 +46,7 @@ func (a *api) reviewError(w http.ResponseWriter, err error) {
 }
 
 func (a *api) reviewQueue(w http.ResponseWriter, r *http.Request) {
-	items, err := a.Review.Queue(r.Context(), a.Review.Now())
+	items, err := a.Review.Queue(r.Context(), userFrom(r.Context()).ID, a.Review.Now())
 	if err != nil {
 		a.internalError(w, err)
 		return
@@ -78,7 +78,7 @@ func (a *api) reviewRate(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	sch, rev, err := a.Review.Rate(r.Context(), r.PathValue("id"), body.Rating, body.Answer, body.Suggested, a.Review.Now())
+	sch, rev, err := a.Review.Rate(r.Context(), userFrom(r.Context()).ID, r.PathValue("id"), body.Rating, body.Answer, body.Suggested, a.Review.Now())
 	if err != nil {
 		a.reviewError(w, err)
 		return
@@ -110,7 +110,7 @@ func (a *api) flagItem(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) stats(w http.ResponseWriter, r *http.Request) {
-	out, err := a.Review.Stats(r.Context(), a.Review.Now())
+	out, err := a.Review.Stats(r.Context(), userFrom(r.Context()).ID, a.Review.Now())
 	if err != nil {
 		a.internalError(w, err)
 		return
@@ -119,16 +119,21 @@ func (a *api) stats(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) today(w http.ResponseWriter, r *http.Request) {
-	out, err := a.Review.Today(r.Context(), a.Review.Now())
+	u := userFrom(r.Context())
+	out, err := a.Review.Today(r.Context(), u.ID, a.Review.Now())
 	if err != nil {
 		a.internalError(w, err)
 		return
+	}
+	if !u.Owner {
+		// Triage is the owner's; its queue sizes are nothing a learner acts on.
+		out.Triage = review.TriageCounts{}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 func (a *api) concepts(w http.ResponseWriter, r *http.Request) {
-	items, err := a.Review.Concepts(r.Context(), a.Review.Now())
+	items, err := a.Review.Concepts(r.Context(), userFrom(r.Context()).ID, a.Review.Now())
 	if err != nil {
 		a.internalError(w, err)
 		return

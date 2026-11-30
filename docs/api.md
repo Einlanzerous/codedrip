@@ -7,13 +7,35 @@ them and does not repeat their fields.
 
 One process serves one estate. There is no estate parameter anywhere.
 
+## Who is asking
+
+Every `/api/` request is for one user, resolved from the
+`Cf-Access-Jwt-Assertion` header (rules in `docs/architecture.md`, Users). No
+header is the local owner. Content (sources, facts, cards, grounding) is
+shared; progress (schedules, reviews, learned facts, threads) is the asking
+user's, and every route below that reads or writes progress sees only theirs.
+Routes marked **owner only** answer `403 forbidden` to anyone else.
+
+`GET /api/v1/me`
+
+```json
+{"id": "local", "email": "", "owner": true, "via": "local"}
+```
+
+`id` is `local` for the owner (on the local path or through Access with an
+owner email) and the email for anyone else. `via` is `local` or `access`.
+
 ## Conventions
 
 - Timestamps are RFC 3339 UTC.
 - An error is `{"error": {"code": "snake_case", "message": "..."}}` with a 4xx
   or 5xx status. Codes used: `not_found`, `bad_request`, `conflict`,
   `blocked` (the action is refused because the item failed grounding),
-  `no_provider` (no allowed model is up; the work was queued, not dropped).
+  `no_provider` (no allowed model is up; the work was queued, not dropped),
+  `unauthorized` (401: the Access assertion is invalid, expired or for another
+  application; reload to sign in again), `forbidden` (403: an owner-only route,
+  or a service token), `unavailable` (503: Access keys could not be fetched, so
+  no assertion can be checked yet).
 - Lists are wrapped: `{"items": [...], "total": n}`. `limit` (default 50, max
   200) and `offset` page them.
 - A `Job`'s `payload` and `result` are JSON values, not strings.
@@ -67,8 +89,10 @@ store the status is 503 with the same keys and `"status": "degraded"`.
 navigates the browser to its `url`; nothing is shared. `config_yaml` is the file
 as written, which holds no secrets by construction (secrets are referenced by
 environment variable name). `rules` are the routing rules rendered as sentences.
+For a user who is not the owner, `config_yaml` and `config_path` are left out:
+the file names the owners.
 
-`POST /api/v1/sources/sync` starts a sync and drift pass now. `202` with
+`POST /api/v1/sources/sync` (**owner only**) starts a sync and drift pass now. `202` with
 `{"started": true}`; the result shows up in `sources[].synced_at`.
 
 ## Today
@@ -91,18 +115,24 @@ environment variable name). `rules` are the routing rules rendered as sentences.
 
 `fact_count` and `services` count approved facts. `recall_30d` is `null` with no
 reviews yet. `recent` is the newest events (at most 6). `fading` is the three
-concepts with the lowest average retrievability, for the phone layout.
+concepts with the lowest average retrievability, for the phone layout. `due`,
+`recall_30d` and `fading` are the asking user's. `triage` is all zeros for a
+user who is not the owner.
 
 `GET /api/v1/facts?service=<name>&limit=&offset=`
 
 Approved facts, as `{"items": [Item], "total": n}`, in a stable order that
 rotates daily so the deck opens on a different fact each day. Each item also
-carries `"learned": bool` (a card was already made from it).
+carries `"learned": bool` (the asking user asked to learn it).
 
 `POST /api/v1/facts/{id}/learn`
 
-Turns the fact into a proposed card that goes through Triage. `202` with
-`{"job": Job}`. `409 conflict` if it was already learned.
+Records that the asking user wants to learn the fact; its card then leads
+their new cards. The first time anyone asks, it also turns the fact into a
+proposed card that goes through the owner's Triage: `202` with `{"job": Job}`.
+When a card for the fact exists or is already being written, there is one card
+for everyone and nothing to wait for: `200` with `{"job": null}`. `409
+conflict` if this user already asked.
 
 ## Review
 
@@ -112,8 +142,11 @@ Turns the fact into a proposed card that goes through Triage. `202` with
 {"items": [ReviewCard], "total": 14}
 ```
 
-The session: due cards first (oldest due first), then new cards up to
-`max_new_per_day`. Stale and flagged cards are never in it.
+The asking user's session: their due cards first (oldest due first), then new
+cards up to `max_new_per_day`, counted per user. A new card is an approved card
+this user has never rated, whoever else has; among them the ones whose fact
+this user learned come first, then the rest oldest-approved first. Stale and
+flagged cards are never in it.
 
 `ReviewCard`:
 
@@ -139,11 +172,12 @@ Asks a model to compare the typed answer with the card's. `202` with
 `POST /api/v1/review/{id}/rate` with
 `{"rating": "good", "answer": "...", "suggested": "hard"}`
 
-Records the user's rating and reschedules. `answer` and `suggested` are
-optional. Returns `{"schedule": Schedule, "review": Review}`. `409` if the card
-is not approved.
+Records the asking user's rating and reschedules their copy of the card; no
+one else's schedule moves. `answer` and `suggested` are optional. Returns
+`{"schedule": Schedule, "review": Review}`, both carrying `user_id`. `409` if
+the card is not approved.
 
-`POST /api/v1/items/{id}/flag` with `{"reason": "..."}`
+`POST /api/v1/items/{id}/flag` (**owner only**) with `{"reason": "..."}`
 
 "Flag as wrong": the card leaves the deck and shows under Triage, Flagged.
 
@@ -158,8 +192,10 @@ is not approved.
 `proposed` includes `blocked` items, which show their failing check. `type` is
 optional; without it both facts and cards are listed.
 
-- `POST /api/v1/items/{id}/approve`: into the deck (a card gets a schedule) or
-  the Today deck (a fact). `409` with code `blocked` if any check failed.
+Triage and every action in this section are **owner only**.
+
+- `POST /api/v1/items/{id}/approve`: into the shared deck (a card, new to every
+  user until they rate it) or the Today deck (a fact). `409` with code `blocked` if any check failed.
 - `POST /api/v1/items/{id}/reject`
 - `PATCH /api/v1/items/{id}` with any of `{"prompt", "answer", "concept",
   "domain", "kind"}`: edit. Editing re-runs the deterministic checks.
@@ -173,11 +209,11 @@ optional; without it both facts and cards are listed.
 
 All of these return the updated `Item` unless noted.
 
-`GET /api/v1/items/{id}` returns one `Item`.
+`GET /api/v1/items/{id}` returns one `Item` (any user).
 
 ## Proposing
 
-`POST /api/v1/propose` with one of:
+`POST /api/v1/propose` (**owner only**) with one of:
 
 ```json
 {"topic": "how do Cloudflare Access groups differ from policies"}
@@ -192,7 +228,10 @@ writing from the model's memory.
 
 ## Stats
 
-`GET /api/v1/stats`
+`GET /api/v1/stats` and `GET /api/v1/concepts` are the asking user's: `due`,
+`recall_30d`, the grid's retrievabilities and a concept's `recall` come from
+their own schedules and reviews. The deck counts, drift and authorship are
+shared.
 
 ```json
 {
@@ -229,12 +268,19 @@ A concept's `recall` is `null` when none of its cards has been reviewed.
 
 ## Jobs
 
-`GET /api/v1/jobs/{id}` returns `Job`.
-`GET /api/v1/jobs?state=queued|waiting|running|failed&limit=` lists them.
+`GET /api/v1/jobs/{id}` returns `Job` (any user: it is how a learner polls a
+grade suggestion or a learn proposal).
+`GET /api/v1/jobs?state=queued|waiting|running|failed&limit=` (**owner only**)
+lists them. It is the owner's because a grade job's payload is one user's typed
+answer.
 
 ## Chat
 
-- `GET /api/v1/threads` lists threads, newest first, as
+A thread belongs to the user who started it (`Thread.user_id`). Another user's
+thread id answers `404 not_found` on every route below, exactly as a missing
+one does.
+
+- `GET /api/v1/threads` lists the asking user's threads, newest first, as
   `{"items": [Thread], "total": n}`.
 - `POST /api/v1/threads` with
   `{"mode": "revisit", "message": "...", "mentions": ["drydock", "construct-server/docs"], "web": false, "provider": "claude"}`
@@ -252,7 +298,7 @@ A concept's `recall` is `null` when none of its cards has been reviewed.
   A follow-up that names no source keeps the scope of the thread's latest
   message that did (the `@source` tokens in the earlier bodies), so it does not
   silently widen to the whole estate.
-- `POST /api/v1/threads/{id}/cards` proposes cards from the thread's last
+- `POST /api/v1/threads/{id}/cards` (**owner only**) proposes cards from the thread's last
   finished answer: one named-file generation job for each estate file that
   answer verified a claim in (at most three). `202` with `{"jobs": [Job]}`.
   `409 conflict` when the answer has no verified claim from an estate file to

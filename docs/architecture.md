@@ -30,7 +30,7 @@ checked against fetched text.
 | `internal/generate` | Curriculum pick, writer prompts, grounding checks, the checker step. |
 | `internal/review` | FSRS scheduling, the review queue, grade suggestion, stats. |
 | `internal/chat` | Threads, retrieval over sources, answers with tagged claims. |
-| `internal/api` | HTTP handlers for `docs/api.md`. No business logic. |
+| `internal/api` | HTTP handlers for `docs/api.md`, and who a request is for (identity from Cloudflare Access, the owner-only guard). No business logic. |
 | `internal/webui` | The embedded build of `web/`. |
 
 Dependencies point one way: `api` calls the feature packages, the feature
@@ -75,6 +75,11 @@ redaction:
 
 review:     { target_recall: 0.90, max_new_per_day: 8 }
 generation: { daily_at: "06:00", facts_per_run: 10, cards_per_run: 6 }
+
+access:                         # optional; see "Users" below
+  team_domain: example.cloudflareaccess.com
+  audience: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  owners: [owner@example.com]
 ```
 
 Secrets never appear in this file. A provider's `env` holds non-secret switches
@@ -233,11 +238,52 @@ curriculum jobs, two facts and two cards each, to aim at `facts_per_run` and
 `cards_per_run`. A run is skipped while an earlier run's generate jobs are
 still open. A run missed while the process was down is not caught up.
 
+## Users
+
+One estate, one deck, several learners. Sources, facts, cards and their
+grounding are shared and readable by everyone signed in. Progress is per user:
+`schedules` (keyed `(user_id, card_id)`), `reviews.user_id`, `threads.user_id`
+and `learns(user_id, fact_id)`. Every derived number (queue, today, stats,
+concepts, recall) is computed from one user's rows.
+
+`internal/api/identity.go` resolves every `/api/` request to a
+`User{id, email, owner, via}` before any handler runs:
+
+- **No `Cf-Access-Jwt-Assertion` header: the local owner**, id `local`. This
+  holds with or without an `access:` section. It is how the LAN port and a work
+  laptop's container serve the owner with no login, and it is deliberate.
+- **An assertion, with `access:` configured**: verified by
+  `construct-server/pkg/cfaccess` (the estate's one verifier, imported) against
+  the configured audience, in principal mode. Invalid, expired or wrong
+  audience is `401`; never a fall back to local. A service token is `403`. A
+  person's email, trimmed and lowercased (ASCII only), is the user id; an email
+  in `owners` is the local owner instead (id `local`), so the owner's phone
+  through Cloudflare and their LAN browser share one history.
+- **An assertion with no `access:` section** is ignored, with one warning.
+
+`serve` starts the verifier's key refresh. `/healthz` and the SPA shell are
+outside the middleware.
+
+The owner alone triages, approves, rejects, edits, regenerates, re-verifies,
+flags, proposes, syncs sources and turns a thread into cards; the handlers are
+wrapped in `ownerOnly`, which answers `403 forbidden` to anyone else. A
+non-owner's `GET /estate` omits the config file and its path (the file names the
+owners), and their `GET /today` shows zero Triage counts. Anyone may "Learn
+this": it records their `learns` row, and only the first learner of a fact
+starts the card proposal, which goes to the owner's Triage like any other. Work
+a non-owner starts (chat, grade suggestions, learn proposals) runs on the
+owner's models under the same routing and redaction rules.
+
+`0002_users` moved every existing row to `local` and made a `learns` row for
+each fact that already had a card that was not rejected.
+
 ## Review
 
-Approved cards get an FSRS schedule from go-fsrs. The review queue is the due
-cards plus new cards up to the daily limit, with stale and flagged cards held
-out. If the user types an answer, a model may suggest a rating with one
+Approved cards get an FSRS schedule from go-fsrs, one per user who has rated
+them. A user's review queue is their due cards plus new cards up to the daily
+limit (counted per user), with stale and flagged cards held out. Among new
+cards, those whose fact the user asked to learn come first, then the rest
+oldest-approved first. If the user types an answer, a model may suggest a rating with one
 sentence of reasoning. The rating that is recorded and scheduled is the one the
 user picks.
 

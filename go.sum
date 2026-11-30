@@ -1,3 +1,5 @@
+github.com/Einlanzerous/construct-server/pkg/cfaccess v1.1.0 h1:7LoFaI1y4UUwDQxgnnFEXGPfX5KF8Rdm1JqovmKOFi4=
+github.com/Einlanzerous/construct-server/pkg/cfaccess v1.1.0/go.mod h1:1VL+W6vQTmtqwrxagOEnmDUa6Sih0JGl4U1tEKC7AIE=
 github.com/bmatcuk/doublestar/v4 v4.10.7 h1:zcFCzVP2tosKRCXLXISX2dQ9YWXAvB3u7bhc1CDLc64=
 github.com/bmatcuk/doublestar/v4 v4.10.7/go.mod h1:xBQ8jztBU6kakFMg+8WGxn0c6z1fTSPVIjEY1Wr7jzc=
 github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=

@@ -26,15 +26,15 @@ func (a *api) registerItems(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET /api/v1/facts", a.listFacts)
 	mux.HandleFunc("POST /api/v1/facts/{id}/learn", a.learnFact)
-	mux.HandleFunc("GET /api/v1/triage", a.triage)
+	mux.HandleFunc("GET /api/v1/triage", a.ownerOnly(a.triage))
 	mux.HandleFunc("GET /api/v1/items/{id}", a.getItem)
-	mux.HandleFunc("PATCH /api/v1/items/{id}", a.editItem)
-	mux.HandleFunc("POST /api/v1/items/{id}/approve", a.approveItem)
-	mux.HandleFunc("POST /api/v1/items/{id}/reject", a.rejectItem)
-	mux.HandleFunc("POST /api/v1/items/{id}/regenerate", a.regenerateItem)
-	mux.HandleFunc("POST /api/v1/propose", a.propose)
+	mux.HandleFunc("PATCH /api/v1/items/{id}", a.ownerOnly(a.editItem))
+	mux.HandleFunc("POST /api/v1/items/{id}/approve", a.ownerOnly(a.approveItem))
+	mux.HandleFunc("POST /api/v1/items/{id}/reject", a.ownerOnly(a.rejectItem))
+	mux.HandleFunc("POST /api/v1/items/{id}/regenerate", a.ownerOnly(a.regenerateItem))
+	mux.HandleFunc("POST /api/v1/propose", a.ownerOnly(a.propose))
 	mux.HandleFunc("GET /api/v1/jobs/{id}", a.getJob)
-	mux.HandleFunc("GET /api/v1/jobs", a.listJobs)
+	mux.HandleFunc("GET /api/v1/jobs", a.ownerOnly(a.listJobs))
 }
 
 type listJSON[T any] struct {
@@ -101,7 +101,7 @@ func (a *api) listFacts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	facts, total, err := a.App.Generate.Facts(r.Context(), r.URL.Query().Get("service"), limit, offset)
+	facts, total, err := a.App.Generate.Facts(r.Context(), userFrom(r.Context()).ID, r.URL.Query().Get("service"), limit, offset)
 	if err != nil {
 		a.fail(w, err)
 		return
@@ -110,12 +110,18 @@ func (a *api) listFacts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) learnFact(w http.ResponseWriter, r *http.Request) {
-	job, err := a.App.Generate.Learn(r.Context(), r.PathValue("id"))
+	job, err := a.App.Generate.Learn(r.Context(), userFrom(r.Context()).ID, r.PathValue("id"))
 	if err != nil {
 		a.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]*domain.Job{"job": job})
+	// No job means the fact already has its card (or one on the way): the
+	// learn is recorded and there is nothing to wait for.
+	status := http.StatusAccepted
+	if job == nil {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, map[string]*domain.Job{"job": job})
 }
 
 func (a *api) triage(w http.ResponseWriter, r *http.Request) {

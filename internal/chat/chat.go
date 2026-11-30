@@ -217,7 +217,7 @@ func validate(req *Request) error {
 }
 
 // CreateThread starts a thread with its first exchange.
-func (s *Service) CreateThread(ctx context.Context, req Request) (domain.Thread, []domain.Message, error) {
+func (s *Service) CreateThread(ctx context.Context, userID string, req Request) (domain.Thread, []domain.Message, error) {
 	if err := validate(&req); err != nil {
 		return domain.Thread{}, nil, err
 	}
@@ -232,7 +232,7 @@ func (s *Service) CreateThread(ctx context.Context, req Request) (domain.Thread,
 	if err != nil {
 		return domain.Thread{}, nil, err
 	}
-	th := domain.Thread{Mode: req.Mode, Title: title(req.Message)}
+	th := domain.Thread{UserID: userID, Mode: req.Mode, Title: title(req.Message)}
 	if err := s.store.CreateThread(ctx, &th); err != nil {
 		return th, nil, err
 	}
@@ -243,14 +243,12 @@ func (s *Service) CreateThread(ctx context.Context, req Request) (domain.Thread,
 // Send adds an exchange to a thread. It is refused with conflict while the
 // thread's last answer is still pending: the answers are written in order and
 // the second would not see the first.
-func (s *Service) Send(ctx context.Context, threadID string, req Request) (domain.Thread, []domain.Message, error) {
+func (s *Service) Send(ctx context.Context, userID, threadID string, req Request) (domain.Thread, []domain.Message, error) {
 	if err := validate(&req); err != nil {
 		return domain.Thread{}, nil, err
 	}
-	th, err := s.store.GetThread(ctx, threadID)
-	if errors.Is(err, store.ErrNotFound) {
-		return th, nil, refuse(generate.CodeNotFound, "no such thread")
-	} else if err != nil {
+	th, err := s.ownThread(ctx, userID, threadID)
+	if err != nil {
 		return th, nil, err
 	}
 	prior, err := s.store.ListMessages(ctx, threadID)
@@ -302,17 +300,25 @@ func (s *Service) exchange(ctx context.Context, th domain.Thread, req Request, r
 	return []domain.Message{user, asst}, nil
 }
 
-// Threads lists threads, newest first.
-func (s *Service) Threads(ctx context.Context) ([]domain.Thread, error) {
-	return s.store.ListThreads(ctx)
+// ownThread loads a thread for its user. Someone else's thread answers exactly
+// as a missing one does, so an id cannot be probed for existence.
+func (s *Service) ownThread(ctx context.Context, userID, id string) (domain.Thread, error) {
+	th, err := s.store.GetThread(ctx, id)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && th.UserID != userID) {
+		return domain.Thread{}, refuse(generate.CodeNotFound, "no such thread")
+	}
+	return th, err
 }
 
-// Thread returns a thread and its messages, oldest first.
-func (s *Service) Thread(ctx context.Context, id string) (domain.Thread, []domain.Message, error) {
-	th, err := s.store.GetThread(ctx, id)
-	if errors.Is(err, store.ErrNotFound) {
-		return th, nil, refuse(generate.CodeNotFound, "no such thread")
-	} else if err != nil {
+// Threads lists a user's threads, newest first.
+func (s *Service) Threads(ctx context.Context, userID string) ([]domain.Thread, error) {
+	return s.store.ListThreads(ctx, userID)
+}
+
+// Thread returns one of a user's threads and its messages, oldest first.
+func (s *Service) Thread(ctx context.Context, userID, id string) (domain.Thread, []domain.Message, error) {
+	th, err := s.ownThread(ctx, userID, id)
+	if err != nil {
 		return th, nil, err
 	}
 	msgs, err := s.store.ListMessages(ctx, id)
@@ -323,8 +329,8 @@ func (s *Service) Thread(ctx context.Context, id string) (domain.Thread, []domai
 // verified claims in. The cards then go through the same checks and Triage as
 // any other. With no verified claim there is nothing to ground a card in, and
 // the answer is conflict.
-func (s *Service) ProposeCards(ctx context.Context, threadID string) ([]*domain.Job, error) {
-	_, msgs, err := s.Thread(ctx, threadID)
+func (s *Service) ProposeCards(ctx context.Context, userID, threadID string) ([]*domain.Job, error) {
+	_, msgs, err := s.Thread(ctx, userID, threadID)
 	if err != nil {
 		return nil, err
 	}

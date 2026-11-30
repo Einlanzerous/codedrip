@@ -66,7 +66,46 @@ It is not yet part of the estate's scheduled backup (DRIP-16).
 ## Reaching it
 
 - LAN and tailnet: `http://imperial-construct:4022`.
-- Public hostname behind Cloudflare Access: DRIP-9.
+- Public hostname behind Cloudflare Access: `codedrip.zerogravity.industries`
+  (DRIP-9), whose policy admits a group of people.
 
-The LAN port has no login. That matches the other LAN-published services on
-this box and is acceptable only because the port is not forwarded from the WAN.
+## Who is asking
+
+The cards are shared; each person's progress (schedules, reviews, "Learn
+this" adds, chat threads) is their own. Who a request is for comes from the
+Cloudflare Access assertion when there is one:
+
+| Request | Is |
+|---|---|
+| No `Cf-Access-Jwt-Assertion` header | the local owner, id `local`, with or without an `access:` section |
+| Valid assertion for an email in `access.owners` | the local owner: same id `local`, same history as the LAN path |
+| Valid assertion for any other email | that person, id = the email, not an owner |
+| Invalid, expired or other-audience assertion | `401 unauthorized`, never the local owner |
+| Valid assertion for a service token | `403 forbidden` |
+| Any assertion, no `access:` section | ignored: the local owner (one warning in the log) |
+
+Turn it on with an `access:` section in `estate.yaml`:
+
+```yaml
+access:
+  team_domain: example.cloudflareaccess.com   # the Zero Trust team domain
+  audience: 0123abcd...                       # the Access application's AUD tag
+  owners: [owner@example.com]                 # these emails are the owner through Access
+```
+
+`team_domain` and `audience` are required when the section is present. Keys
+come from the team's certs endpoint and are refreshed hourly; the assertion is
+verified with `construct-server/pkg/cfaccess`.
+
+**What the LAN port means now.** It still has no login, and a request with no
+assertion is the owner: that is how the same binary serves the LAN, and how it
+runs at work in docker or podman with nothing in front of it. So anyone who can
+reach port 4022 directly is the owner. That is acceptable here only because the
+port is not forwarded from the WAN and the public hostname goes through
+Cloudflare. If the port is ever exposed some other way, it needs its own guard;
+it does not get one from this.
+
+Only the owner sees Triage, proposes, flags, syncs sources or turns a chat into
+cards; everyone else gets `403` there, and `GET /estate` leaves out the
+config file, which names the owners. Chat, grade suggestions and learn
+proposals by anyone run on the owner's models.
