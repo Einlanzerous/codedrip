@@ -9,7 +9,7 @@ import TopNav from '@/components/TopNav.vue'
 import { useNarrow } from '@/composables/useNarrow'
 import { longDate, pct, relativeTime, shortSha, weekday } from '@/lib/format'
 import { useResource } from '@/state/resource'
-import { todayStore } from '@/state/shared'
+import { isOwner, todayStore } from '@/state/shared'
 
 const narrow = useNarrow()
 const today = todayStore.data
@@ -76,6 +76,9 @@ async function learn() {
     const { job } = await api.learn(f.id)
     learnState.value = { ...learnState.value, [f.id]: 'added' }
     void todayStore.load()
+    // No job: the fact already has its card (someone asked first), and it is
+    // in this deck as soon as it is approved.
+    if (!job) return
     // The card is being written in the background; say so only if it fails.
     api.pollJob(job.id, { intervalMs: 1500 }).then(
       () => void todayStore.load(),
@@ -151,8 +154,9 @@ const recentRows = computed(() => today.value?.recent.slice(0, 3) ?? [])
             </li>
           </ul>
         </section>
-        <p v-if="today.fact_count === 0" class="sub">No facts yet. Add sources in <RouterLink to="/estate">Estate</RouterLink>, then approve what is proposed in <RouterLink to="/triage">Triage</RouterLink>.</p>
-        <p class="more"><RouterLink to="/triage">Triage <span class="mono">{{ today.triage.proposed }}</span></RouterLink> · <RouterLink to="/estate">Estate</RouterLink></p>
+        <p v-if="today.fact_count === 0 && isOwner" class="sub">No facts yet. Add sources in <RouterLink to="/estate">Estate</RouterLink>, then approve what is proposed in <RouterLink to="/triage">Triage</RouterLink>.</p>
+        <p v-else-if="today.fact_count === 0" class="sub">No facts yet. They show up here once the estate owner approves them.</p>
+        <p class="more"><template v-if="isOwner"><RouterLink to="/triage">Triage <span class="mono">{{ today.triage.proposed }}</span></RouterLink> · </template><RouterLink to="/estate">Estate</RouterLink></p>
       </template>
     </StateBlock>
   </div>
@@ -171,7 +175,8 @@ const recentRows = computed(() => today.value?.recent.slice(0, 3) ?? [])
           <template v-if="today.fact_count === 0">
             <div class="state-box deck-empty">
               <p class="empty-h">No facts yet.</p>
-              <p>Nothing has been approved, so there is nothing to show. Point CodeDrip at sources in <RouterLink to="/estate">Estate</RouterLink>, then approve what it proposes in <RouterLink to="/triage">Triage</RouterLink>.</p>
+              <p v-if="isOwner">Nothing has been approved, so there is nothing to show. Point CodeDrip at sources in <RouterLink to="/estate">Estate</RouterLink>, then approve what it proposes in <RouterLink to="/triage">Triage</RouterLink>.</p>
+              <p v-else>Nothing has been approved yet. Facts show up here once the estate owner approves them.</p>
             </div>
           </template>
           <template v-else>
@@ -224,13 +229,14 @@ const recentRows = computed(() => today.value?.recent.slice(0, 3) ?? [])
               <div v-else class="ready-h">Nothing is due right now.</div>
               <div class="ready-sub">
                 <template v-if="today.due.total > 0">{{ readyLine }}</template>
-                <template v-else>New cards show up here once you approve them in Triage.</template>
+                <template v-else-if="isOwner">New cards show up here once you approve them in Triage.</template>
+                <template v-else>New cards show up here once the estate owner approves them.</template>
               </div>
             </div>
             <div class="ready-actions">
               <RouterLink to="/stats" class="btn">See learning stats</RouterLink>
               <RouterLink v-if="today.due.total > 0" to="/review" class="btn btn--primary">Start learning</RouterLink>
-              <RouterLink v-else to="/triage" class="btn btn--primary">Open Triage</RouterLink>
+              <RouterLink v-else-if="isOwner" to="/triage" class="btn btn--primary">Open Triage</RouterLink>
             </div>
           </section>
 

@@ -127,8 +127,8 @@ func (s *Service) dueCounts(ses session) DueCounts {
 }
 
 // Stats derives the learning statistics at now.
-func (s *Service) Stats(ctx context.Context, now time.Time) (Stats, error) {
-	sn, err := s.load(ctx, now)
+func (s *Service) Stats(ctx context.Context, userID string, now time.Time) (Stats, error) {
+	sn, err := s.load(ctx, userID, now)
 	if err != nil {
 		return Stats{}, err
 	}
@@ -316,8 +316,8 @@ type Today struct {
 }
 
 // Today derives the Today screen's numbers at now. The date is the local day.
-func (s *Service) Today(ctx context.Context, now time.Time) (Today, error) {
-	sn, err := s.load(ctx, now)
+func (s *Service) Today(ctx context.Context, userID string, now time.Time) (Today, error) {
+	sn, err := s.load(ctx, userID, now)
 	if err != nil {
 		return Today{}, err
 	}
@@ -442,8 +442,8 @@ type Concept struct {
 // Concepts lists the approved cards' concepts, grouped by concept, service and
 // domain. Recall is the mean retrievability of the group's reviewed cards, null
 // when none has been reviewed.
-func (s *Service) Concepts(ctx context.Context, now time.Time) ([]Concept, error) {
-	sn, err := s.load(ctx, now)
+func (s *Service) Concepts(ctx context.Context, userID string, now time.Time) ([]Concept, error) {
+	sn, err := s.load(ctx, userID, now)
 	if err != nil {
 		return nil, err
 	}

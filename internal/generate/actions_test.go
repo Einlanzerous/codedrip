@@ -122,19 +122,25 @@ func TestLearnAFact(t *testing.T) {
 	if fact.State != domain.StateApproved {
 		t.Fatal(fact.State)
 	}
-	facts, total, err := e.svc.Facts(e.ctx, "", 50, 0)
+	const me, alice, bob = domain.LocalUserID, "alice@example.com", "bob@example.com"
+	facts, total, err := e.svc.Facts(e.ctx, me, "", 50, 0)
 	if err != nil || total != 1 || facts[0].Learned {
 		t.Fatalf("%v %d %+v", err, total, facts)
 	}
 
 	e.writer.respond = writes(good())
-	job, err := e.svc.Learn(e.ctx, fact.ID)
-	if err != nil {
-		t.Fatal(err)
+	job, err := e.svc.Learn(e.ctx, me, fact.ID)
+	if err != nil || job == nil {
+		t.Fatal(job, err)
 	}
 	// A second click while the first is queued is refused too.
-	if _, err := e.svc.Learn(e.ctx, fact.ID); code(err) != CodeConflict {
+	if _, err := e.svc.Learn(e.ctx, me, fact.ID); code(err) != CodeConflict {
 		t.Fatalf("second learn while queued: %v", err)
+	}
+	// Another user asking while the proposal is queued records their learn
+	// and starts no second proposal.
+	if j, err := e.svc.Learn(e.ctx, alice, fact.ID); err != nil || j != nil {
+		t.Fatalf("alice's learn while queued: %v, %v", j, err)
 	}
 	e.run(job)
 	if user := e.writer.requests()[1].Prompt.User(); !strings.Contains(user, fact.Prompt) {
@@ -144,14 +150,27 @@ func TestLearnAFact(t *testing.T) {
 	if card.Type != domain.TypeCard || card.FactID != fact.ID || card.State != domain.StateProposed {
 		t.Fatalf("%s %q %s", card.Type, card.FactID, card.State)
 	}
-	if _, err := e.svc.Learn(e.ctx, fact.ID); code(err) != CodeConflict {
+	if _, err := e.svc.Learn(e.ctx, me, fact.ID); code(err) != CodeConflict {
 		t.Errorf("learning twice: %v", err)
 	}
-	facts, _, _ = e.svc.Facts(e.ctx, "", 50, 0)
+	if _, err := e.svc.Learn(e.ctx, alice, fact.ID); code(err) != CodeConflict {
+		t.Errorf("alice learning twice: %v", err)
+	}
+	// Once the card exists, a third user's learn is recorded with no job.
+	if j, err := e.svc.Learn(e.ctx, bob, fact.ID); err != nil || j != nil {
+		t.Errorf("bob's learn after the card: %v, %v", j, err)
+	}
+	if n := len(e.items()); n != 2 { // the fact and its one card
+		t.Errorf("%d items, want the fact and one card", n)
+	}
+	facts, _, _ = e.svc.Facts(e.ctx, me, "", 50, 0)
 	if !facts[0].Learned {
 		t.Error("learned flag")
 	}
-	if _, err := e.svc.Learn(e.ctx, card.ID); code(err) != CodeBadRequest {
+	if facts, _, _ = e.svc.Facts(e.ctx, "carol@example.com", "", 50, 0); facts[0].Learned {
+		t.Error("learned is per user")
+	}
+	if _, err := e.svc.Learn(e.ctx, me, card.ID); code(err) != CodeBadRequest {
 		t.Errorf("learning a card: %v", err)
 	}
 }
@@ -168,7 +187,7 @@ func TestFactsOrderIsStableWithinADayAndRotates(t *testing.T) {
 	}
 	order := func(day time.Time) string {
 		e.svc.now = func() time.Time { return day }
-		facts, total, err := e.svc.Facts(e.ctx, "Svc", 5, 2)
+		facts, total, err := e.svc.Facts(e.ctx, domain.LocalUserID, "Svc", 5, 2)
 		if err != nil || total != 12 || len(facts) != 5 {
 			t.Fatalf("%v %d %d", err, total, len(facts))
 		}
@@ -185,7 +204,7 @@ func TestFactsOrderIsStableWithinADayAndRotates(t *testing.T) {
 	if order(d1) == order(d1.AddDate(0, 0, 1)) {
 		t.Error("order did not rotate the next day")
 	}
-	if facts, total, _ := e.svc.Facts(e.ctx, "Other", 5, 0); total != 0 || len(facts) != 0 {
+	if facts, total, _ := e.svc.Facts(e.ctx, domain.LocalUserID, "Other", 5, 0); total != 0 || len(facts) != 0 {
 		t.Error("service filter")
 	}
 }

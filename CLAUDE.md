@@ -24,7 +24,12 @@ edited once released (a change is a new file).
   through `buildVersion()` and `buildCommit()`.
 - `internal/api/`: the router. `/healthz` and the `/api/` JSON 404 catch-all are
   registered ahead of the SPA fallback. Register every `/api/` route above the
-  catch-all.
+  catch-all. Every `/api/` route runs behind `identify` (the request's `User`
+  is `userFrom(ctx)`); wrap an owner-only route in `a.ownerOnly(...)` and add
+  it to the table in `TestNonOwnerIsRefusedOwnerRoutes`.
+- `cmd/codedrip/devauth.go` is a TEST-ONLY verifier that trusts the header,
+  compiled only with `-tags codedrip_devauth`. Nothing in the Makefile, CI or
+  release passes that tag; keep it that way.
 - `internal/webui/`: `//go:embed all:dist`. `dist/` is built output; only
   `.gitkeep` is tracked, so `go:embed` compiles before the first web build.
 - `internal/estate/`: reads `estate.yaml`.
@@ -89,6 +94,18 @@ edited once released (a change is a new file).
    or `null`, never guessed. The delivery ledger compares by equality.
 9. **No sample or stub data in the shipped UI.** A placeholder card looks like a
    lesson and is not one.
+10. **Progress is per user; content is shared.** Schedules, reviews, learns and
+    threads carry a `user_id` and every read of them is scoped to the asking
+    user; sources, facts, cards and grounding are one shared deck. Triage,
+    proposing, flagging and source sync are the owner's, enforced in the handler
+    with `ownerOnly`. Otherwise one learner's ratings move another's schedule.
+11. **No Access assertion means the local owner, by design; an invalid one is
+    refused, never downgraded.** The same binary serves the LAN port and runs at
+    work in a container with no login in front of it, and there it is the
+    owner's deck (`internal/api/identity.go`). Do not "fix" that into a
+    refusal. A `Cf-Access-Jwt-Assertion` that fails `pkg/cfaccess` is a 401 and
+    a service token a 403; falling back to local would let any bad token in as
+    the owner. Verification is `pkg/cfaccess` only, never a second verifier.
 
 ## Testing
 

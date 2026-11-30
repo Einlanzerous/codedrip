@@ -203,8 +203,15 @@ const (
 	Easy  Rating = "easy"
 )
 
-// Schedule is a card's FSRS memory state. Only the review package writes it.
+// LocalUserID is the learner a request with no Cloudflare Access assertion
+// is, and the learner an owner email through Access resolves to. Everything
+// stored before progress became per user belongs to it.
+const LocalUserID = "local"
+
+// Schedule is one user's FSRS memory state for one card. Only the review
+// package writes it.
 type Schedule struct {
+	UserID        string     `json:"user_id"`
 	CardID        string     `json:"card_id"`
 	Due           time.Time  `json:"due"`
 	Stability     float64    `json:"stability"`
@@ -221,6 +228,7 @@ type Schedule struct {
 // is what a model proposed, kept so the two can be compared later.
 type Review struct {
 	ID         string    `json:"id"`
+	UserID     string    `json:"user_id"`
 	CardID     string    `json:"card_id"`
 	Rating     Rating    `json:"rating"`
 	Suggested  Rating    `json:"suggested,omitempty"`
@@ -310,9 +318,11 @@ const (
 	ModeRevisit ThreadMode = "revisit"
 )
 
-// Thread is a chat thread.
+// Thread is a chat thread. It belongs to the user who started it and is
+// invisible to everyone else.
 type Thread struct {
 	ID        string     `json:"id"`
+	UserID    string     `json:"user_id"`
 	Mode      ThreadMode `json:"mode"`
 	Title     string     `json:"title"`
 	CreatedAt time.Time  `json:"created_at"`

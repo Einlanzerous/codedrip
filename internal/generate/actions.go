@@ -375,9 +375,13 @@ func (s *Service) Regenerate(ctx context.Context, id string) (*domain.Job, error
 	return s.queue.Enqueue(ctx, domain.JobGenerate, s.specs[it.Excerpt.SourceID].Sensitivity, p)
 }
 
-// Learn turns an approved fact into a proposed card through the same
-// pipeline, grounded in the fact's lines.
-func (s *Service) Learn(ctx context.Context, factID string) (*domain.Job, error) {
+// Learn records that a user wants to learn an approved fact. The first time
+// anyone asks, it also turns the fact into a proposed card through the same
+// pipeline, grounded in the fact's lines, and returns that job; when a card or
+// a learn job for the fact already exists the job is nil, because the deck is
+// shared and one card serves every learner. A user who has already asked is
+// refused with conflict.
+func (s *Service) Learn(ctx context.Context, userID, factID string) (*domain.Job, error) {
 	it, err := s.Get(ctx, factID)
 	if err != nil {
 		return nil, err
@@ -388,20 +392,32 @@ func (s *Service) Learn(ctx context.Context, factID string) (*domain.Job, error)
 	if it.State != domain.StateApproved {
 		return nil, refuse(CodeConflict, "only an approved fact can be learned")
 	}
-	learned, err := s.learned(ctx)
+	switch err := s.store.AddLearn(ctx, userID, factID, s.now()); {
+	case errors.Is(err, store.ErrExists):
+		return nil, refuse(CodeConflict, "you already learned this fact")
+	case err != nil:
+		return nil, err
+	}
+	carded, err := s.carded(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if learned[factID] {
-		return nil, refuse(CodeConflict, "this fact was already learned")
+	if carded[factID] {
+		return nil, nil
 	}
-	return s.queue.Enqueue(ctx, domain.JobGenerate, s.specs[it.Excerpt.SourceID].Sensitivity, genPayload{
+	job, err := s.queue.Enqueue(ctx, domain.JobGenerate, s.specs[it.Excerpt.SourceID].Sensitivity, genPayload{
 		Mode: modeLearn, FactID: factID, Cards: 1, Origin: "learned from a fact: " + clip(it.Prompt, 80)})
+	if err != nil {
+		// Without the proposal the learn row would promise a card nobody makes.
+		_ = s.store.DeleteLearn(ctx, userID, factID)
+		return nil, err
+	}
+	return job, nil
 }
 
-// learned is every fact with a card made from it, or with a learn job still
-// open, so a double click cannot make two cards.
-func (s *Service) learned(ctx context.Context) (map[string]bool, error) {
+// carded is every fact with a card made from it, or with a learn job still
+// open, so however many users ask there is one proposal per fact.
+func (s *Service) carded(ctx context.Context) (map[string]bool, error) {
 	out, err := s.store.LearnedFactIDs(ctx)
 	if err != nil {
 		return nil, err
@@ -422,12 +438,14 @@ func (s *Service) learned(ctx context.Context) (map[string]bool, error) {
 // Fact is an approved fact as GET /facts lists it.
 type Fact struct {
 	domain.Item
+	// Learned says the requesting user asked to learn it.
 	Learned bool `json:"learned"`
 }
 
 // Facts lists approved facts in an order that is stable within a day and
 // different the next, so the Today deck opens on a new fact each morning.
-func (s *Service) Facts(ctx context.Context, service string, limit, offset int) ([]Fact, int, error) {
+// Learned is the given user's.
+func (s *Service) Facts(ctx context.Context, userID, service string, limit, offset int) ([]Fact, int, error) {
 	items, total, err := s.store.ListItems(ctx, store.ItemFilter{
 		Types: []domain.ItemType{domain.TypeFact}, States: []domain.ItemState{domain.StateApproved}, Service: service})
 	if err != nil {
@@ -440,7 +458,7 @@ func (s *Service) Facts(ctx context.Context, service string, limit, offset int) 
 		return h.Sum64()
 	}
 	sort.SliceStable(items, func(i, j int) bool { return rank(items[i].ID) < rank(items[j].ID) })
-	learned, err := s.learned(ctx)
+	learned, err := s.store.LearnedBy(ctx, userID)
 	if err != nil {
 		return nil, 0, err
 	}

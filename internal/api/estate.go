@@ -28,8 +28,8 @@ func (a *api) registerEstate(mux *http.ServeMux) {
 	if a.Syncer == nil {
 		return
 	}
-	mux.HandleFunc("POST /api/v1/sources/sync", a.startSync)
-	mux.HandleFunc("POST /api/v1/items/{id}/reverify", a.reverify)
+	mux.HandleFunc("POST /api/v1/sources/sync", a.ownerOnly(a.startSync))
+	mux.HandleFunc("POST /api/v1/items/{id}/reverify", a.ownerOnly(a.reverify))
 }
 
 type providerJSON struct {
@@ -62,8 +62,8 @@ type estateJSON struct {
 	Meta       string                `json:"meta"`
 	Peers      []domain.Peer         `json:"peers"`
 	Store      string                `json:"store"`
-	ConfigPath string                `json:"config_path"`
-	ConfigYAML string                `json:"config_yaml"`
+	ConfigPath string                `json:"config_path,omitempty"`
+	ConfigYAML string                `json:"config_yaml,omitempty"`
 	Sources    []domain.Source       `json:"sources"`
 	Providers  []providerJSON        `json:"providers"`
 	Routing    routingJSON           `json:"routing"`
@@ -117,9 +117,15 @@ func (a *api) getEstate(w http.ResponseWriter, r *http.Request) {
 	if peers == nil {
 		peers = []domain.Peer{}
 	}
+	// The file names the owners (access.owners), so only an owner is shown it
+	// or where it lives; omitempty drops both keys for anyone else.
+	var configPath, configYAML string
+	if userFrom(r.Context()).Owner {
+		configPath, configYAML = e.Path, e.Raw
+	}
 	writeJSON(w, http.StatusOK, estateJSON{
 		ID: e.ID, Title: e.Title, Meta: estateMeta(a),
-		Peers: peers, Store: e.Store, ConfigPath: e.Path, ConfigYAML: e.Raw,
+		Peers: peers, Store: e.Store, ConfigPath: configPath, ConfigYAML: configYAML,
 		Sources: sources, Providers: providers,
 		Routing: routingJSON{
 			Writer: nonNil(e.Routing.Writer), Checker: nonNil(e.Routing.Checker),

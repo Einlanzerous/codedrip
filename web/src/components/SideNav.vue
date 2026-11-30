@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import DripLogo from './DripLogo.vue'
 import EstatePill from './EstatePill.vue'
-import { estateStore, todayStore } from '@/state/shared'
+import { estateStore, isOwner, todayStore } from '@/state/shared'
 
 const dueCount = computed(() => todayStore.data.value?.due.total)
 const proposed = computed(() => todayStore.data.value?.triage.proposed)
@@ -18,7 +18,7 @@ const providers = computed(() => estateStore.data.value?.providers ?? [])
     <RouterLink to="/review" class="item" active-class="on">
       Review <span v-if="dueCount !== undefined" class="count count--due">{{ dueCount }}</span>
     </RouterLink>
-    <RouterLink to="/triage" class="item" active-class="on">
+    <RouterLink v-if="isOwner" to="/triage" class="item" active-class="on">
       Triage <span v-if="proposed !== undefined" class="count">{{ proposed }}</span>
     </RouterLink>
     <RouterLink :to="{ path: '/stats', hash: '#concepts' }" class="item" active-class="" exact-active-class="">Concepts</RouterLink>

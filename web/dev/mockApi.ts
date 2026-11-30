@@ -2,11 +2,12 @@
 // fixtures, holding state in memory so the flows work (rate advances, approve moves
 // an item, learn creates a proposed card, a job goes queued -> running -> done).
 //
-// Enabled by CODEDRIP_MOCK=1 in vite.config.ts as a dev-server plugin only. It is not
+// Enabled by CODEDRIP_MOCK=1 in vite.config.ts (CODEDRIP_MOCK_AS=learner or expired for
+// the other shapes, below) as a dev-server plugin only. It is not
 // imported from web/src and `apply: 'serve'` keeps it out of `vite build`.
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
-import type { Item, Job, Message, Thread } from '../src/api/types'
+import type { Item, Job, Message, Thread, User } from '../src/api/types'
 import * as fx from './fixtures'
 
 type Handler = (m: RegExpExecArray, q: URLSearchParams, body: Record<string, unknown>) => unknown | Promise<unknown>
@@ -20,6 +21,27 @@ class HttpError extends Error {
     super(message)
   }
 }
+
+// CODEDRIP_MOCK_AS picks who the mock says is signed in, so both shapes of the UI
+// can be seen: `owner` (the default, the local path), `learner` (an Access user
+// who is not the owner: owner-only routes answer 403), or `expired` (every
+// request answers 401, as a lapsed Access session does).
+const mockAs = process.env.CODEDRIP_MOCK_AS ?? 'owner'
+const me: User =
+  mockAs === 'learner'
+    ? { id: 'learner@example.com', email: 'learner@example.com', owner: false, via: 'access' }
+    : { id: 'local', email: '', owner: true, via: 'local' }
+
+// The routes the server wraps in ownerOnly (internal/api).
+const ownerOnly: [string, RegExp][] = [
+  ['GET', /^\/triage$/],
+  ['GET', /^\/jobs$/],
+  ['POST', /^\/items\/[^/]+\/(approve|reject|regenerate|reverify|flag)$/],
+  ['PATCH', /^\/items\/[^/]+$/],
+  ['POST', /^\/propose$/],
+  ['POST', /^\/sources\/sync$/],
+  ['POST', /^\/threads\/[^/]+\/cards$/],
+]
 
 let seq = 100
 const nextId = (p: string) => `${p}-${++seq}`
@@ -71,7 +93,19 @@ export function mockApi(): Plugin {
   }
 
   const routes: [string, RegExp, Handler][] = [
-    ['GET', /^\/estate$/, () => estate],
+    ['GET', /^\/me$/, () => me],
+    [
+      'GET',
+      /^\/estate$/,
+      () => {
+        if (me.owner) return estate
+        // The server leaves the file out for a learner: it names the owners.
+        const rest: Partial<typeof estate> = { ...estate }
+        delete rest.config_yaml
+        delete rest.config_path
+        return rest
+      },
+    ],
     [
       'POST',
       /^\/sources\/sync$/,
@@ -85,7 +119,7 @@ export function mockApi(): Plugin {
       /^\/today$/,
       () => {
         const total = Math.max(0, today.due.total - rated)
-        return { ...today, triage: counts(), due: { ...today.due, total, new: Math.min(today.due.new, total), review: Math.max(0, total - today.due.new), stale: lists.stale.length } }
+        return { ...today, triage: me.owner ? counts() : { proposed: 0, stale: 0, flagged: 0 }, due: { ...today.due, total, new: Math.min(today.due.new, total), review: Math.max(0, total - today.due.new), stale: lists.stale.length } }
       },
     ],
     [
@@ -262,6 +296,7 @@ export function mockApi(): Plugin {
       (_m, _q, body) => {
         const t: Thread = {
           id: nextId('th'),
+          user_id: me.id,
           mode: (body.mode as Thread['mode']) ?? 'explain',
           title: String(body.message ?? '').slice(0, 70),
           created_at: new Date().toISOString(),
@@ -340,6 +375,10 @@ export function mockApi(): Plugin {
           const url = new URL(req.url ?? '/', 'http://mock')
           const path = url.pathname
           try {
+            if (mockAs === 'expired') throw new HttpError(401, 'unauthorized', 'your sign-in is not valid or has expired; reload the page to sign in again')
+            if (!me.owner && ownerOnly.some(([method, re]) => method === req.method && re.test(path))) {
+              throw new HttpError(403, 'forbidden', 'only the estate owner can do this')
+            }
             for (const [method, re, handler] of routes) {
               if (req.method !== method) continue
               const m = re.exec(path)

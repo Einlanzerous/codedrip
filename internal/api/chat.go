@@ -17,7 +17,7 @@ func (a *api) registerChat(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/threads", a.createThread)
 	mux.HandleFunc("GET /api/v1/threads/{id}", a.getThread)
 	mux.HandleFunc("POST /api/v1/threads/{id}/messages", a.sendMessage)
-	mux.HandleFunc("POST /api/v1/threads/{id}/cards", a.threadCards)
+	mux.HandleFunc("POST /api/v1/threads/{id}/cards", a.ownerOnly(a.threadCards))
 }
 
 type threadView struct {
@@ -26,7 +26,7 @@ type threadView struct {
 }
 
 func (a *api) listThreads(w http.ResponseWriter, r *http.Request) {
-	ts, err := a.App.Chat.Threads(r.Context())
+	ts, err := a.App.Chat.Threads(r.Context(), userFrom(r.Context()).ID)
 	if err != nil {
 		a.fail(w, err)
 		return
@@ -39,7 +39,7 @@ func (a *api) createThread(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	th, msgs, err := a.App.Chat.CreateThread(r.Context(), req)
+	th, msgs, err := a.App.Chat.CreateThread(r.Context(), userFrom(r.Context()).ID, req)
 	if err != nil {
 		a.fail(w, err)
 		return
@@ -48,7 +48,7 @@ func (a *api) createThread(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) getThread(w http.ResponseWriter, r *http.Request) {
-	th, msgs, err := a.App.Chat.Thread(r.Context(), r.PathValue("id"))
+	th, msgs, err := a.App.Chat.Thread(r.Context(), userFrom(r.Context()).ID, r.PathValue("id"))
 	if err != nil {
 		a.fail(w, err)
 		return
@@ -61,7 +61,7 @@ func (a *api) sendMessage(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	_, msgs, err := a.App.Chat.Send(r.Context(), r.PathValue("id"), req)
+	_, msgs, err := a.App.Chat.Send(r.Context(), userFrom(r.Context()).ID, r.PathValue("id"), req)
 	if err != nil {
 		a.fail(w, err)
 		return
@@ -70,7 +70,7 @@ func (a *api) sendMessage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) threadCards(w http.ResponseWriter, r *http.Request) {
-	jobs, err := a.App.Chat.ProposeCards(r.Context(), r.PathValue("id"))
+	jobs, err := a.App.Chat.ProposeCards(r.Context(), userFrom(r.Context()).ID, r.PathValue("id"))
 	if err != nil {
 		a.fail(w, err)
 		return

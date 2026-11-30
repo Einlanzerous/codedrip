@@ -1,8 +1,10 @@
 // Package review schedules cards with FSRS, builds the review session, records
-// the owner's ratings and derives the learning statistics.
+// each user's ratings and derives the learning statistics. The cards are shared;
+// schedules, reviews and learned facts are per user, so every method that reads
+// progress takes the user id.
 //
 // CLAUDE.md invariant 2 shapes it: FSRS alone computes a schedule, and the only
-// rating that is ever recorded is the one the owner picked. A model may suggest
+// rating that is ever recorded is the one the user picked. A model may suggest
 // a rating (grade.go) but its output is stored on the job and nowhere else.
 package review
 
@@ -127,9 +129,10 @@ func toCard(sch domain.Schedule) fsrs.Card {
 
 // fromCard is the inverse of toCard. fsrs_state keeps the library's enum
 // (0 New, 1 Learning, 2 Review, 3 Relearning).
-func fromCard(id string, c fsrs.Card) domain.Schedule {
+func fromCard(userID, cardID string, c fsrs.Card) domain.Schedule {
 	sch := domain.Schedule{
-		CardID:        id,
+		UserID:        userID,
+		CardID:        cardID,
 		Due:           c.Due.UTC(),
 		Stability:     c.Stability,
 		Difficulty:    c.Difficulty,
@@ -201,25 +204,32 @@ type snapshot struct {
 	// first is each card's first review: the one that makes it "not new" and
 	// that recall statistics leave out.
 	first map[string]domain.Review
+	// learned is the facts this user asked to learn; their cards lead the
+	// user's new cards.
+	learned map[string]bool
 }
 
-func (s *Service) load(ctx context.Context, now time.Time) (*snapshot, error) {
+func (s *Service) load(ctx context.Context, userID string, now time.Time) (*snapshot, error) {
 	cards, _, err := s.st.ListItems(ctx, store.ItemFilter{
 		Types: []domain.ItemType{domain.TypeCard}, States: []domain.ItemState{domain.StateApproved},
 	})
 	if err != nil {
 		return nil, err
 	}
-	schedules, err := s.st.ListSchedules(ctx)
+	schedules, err := s.st.ListSchedules(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	reviews, err := s.st.ListAllReviews(ctx)
+	reviews, err := s.st.ListAllReviews(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	learned, err := s.st.LearnedBy(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
 	sn := &snapshot{
-		now: now.UTC(), cards: cards, reviews: reviews,
+		now: now.UTC(), cards: cards, reviews: reviews, learned: learned,
 		sched:  make(map[string]domain.Schedule, len(schedules)),
 		byCard: map[string][]domain.Review{}, first: map[string]domain.Review{},
 	}
@@ -278,7 +288,13 @@ func (s *Service) plan(sn *snapshot) session {
 		}
 		return it.CreatedAt
 	}
+	// The deck is shared, so a card someone else asked for is new to this
+	// user too; the ones this user asked for come first.
 	sort.SliceStable(fresh, func(i, k int) bool {
+		li, lk := fresh[i].FactID != "" && sn.learned[fresh[i].FactID], fresh[k].FactID != "" && sn.learned[fresh[k].FactID]
+		if li != lk {
+			return li
+		}
 		a, b := approvedAt(fresh[i]), approvedAt(fresh[k])
 		if !a.Equal(b) {
 			return a.Before(b)
@@ -311,12 +327,13 @@ func (sn *snapshot) history(cardID string, sch *domain.Schedule) History {
 	return h
 }
 
-// Queue is the review session at now: cards due at or before now, oldest due
-// first, then new cards oldest-approved first, up to max_new_per_day minus the
-// cards first reviewed today (in the configured zone).
-func (s *Service) Queue(ctx context.Context, now time.Time) ([]ReviewCard, error) {
+// Queue is one user's review session at now: that user's cards due at or
+// before now, oldest due first, then new cards (the facts the user learned
+// first, then oldest-approved first), up to max_new_per_day minus the cards the
+// user first reviewed today (in the configured zone).
+func (s *Service) Queue(ctx context.Context, userID string, now time.Time) ([]ReviewCard, error) {
 	now = now.UTC()
-	sn, err := s.load(ctx, now)
+	sn, err := s.load(ctx, userID, now)
 	if err != nil {
 		return nil, err
 	}
@@ -352,11 +369,12 @@ func (s *Service) approvedCard(ctx context.Context, id string) (domain.Item, err
 	return it, nil
 }
 
-// Rate records the owner's rating and reschedules the card with FSRS at now.
-// The schedule is recomputed here and not taken from an earlier preview, but
-// the library is deterministic (no fuzz), so the two agree for the same now.
-// suggested is stored as a record and has no effect on the schedule.
-func (s *Service) Rate(ctx context.Context, cardID string, rating domain.Rating, answer string, suggested domain.Rating, now time.Time) (domain.Schedule, domain.Review, error) {
+// Rate records a user's rating and reschedules that user's copy of the card
+// with FSRS at now; nobody else's schedule moves. The schedule is recomputed
+// here and not taken from an earlier preview, but the library is deterministic
+// (no fuzz), so the two agree for the same now. suggested is stored as a
+// record and has no effect on the schedule.
+func (s *Service) Rate(ctx context.Context, userID, cardID string, rating domain.Rating, answer string, suggested domain.Rating, now time.Time) (domain.Schedule, domain.Review, error) {
 	fr, err := toRating(rating)
 	if err != nil {
 		return domain.Schedule{}, domain.Review{}, err
@@ -369,14 +387,14 @@ func (s *Service) Rate(ctx context.Context, cardID string, rating domain.Rating,
 	}
 	now = now.UTC()
 	card := fsrs.NewCard()
-	switch cur, err := s.st.GetSchedule(ctx, cardID); {
+	switch cur, err := s.st.GetSchedule(ctx, userID, cardID); {
 	case err == nil:
 		card = toCard(cur)
 	case !errors.Is(err, store.ErrNotFound):
 		return domain.Schedule{}, domain.Review{}, err
 	}
-	next := fromCard(cardID, s.scheduler().Next(card, now, fr).Card)
-	rev := domain.Review{CardID: cardID, Rating: rating, Suggested: suggested, Answer: answer, ReviewedAt: now}
+	next := fromCard(userID, cardID, s.scheduler().Next(card, now, fr).Card)
+	rev := domain.Review{UserID: userID, CardID: cardID, Rating: rating, Suggested: suggested, Answer: answer, ReviewedAt: now}
 	if err := s.st.RecordReview(ctx, &next, &rev); err != nil {
 		return domain.Schedule{}, domain.Review{}, err
 	}

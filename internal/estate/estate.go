@@ -29,6 +29,9 @@ type Estate struct {
 	Redaction  domain.RedactionSettings       `yaml:"redaction"`
 	Review     domain.ReviewSettings          `yaml:"review"`
 	Generation domain.GenerationSettings      `yaml:"generation"`
+	// Access is nil when the section is absent: then every request is the
+	// local owner and an Access assertion, if one arrives, is ignored.
+	Access *domain.AccessSettings `yaml:"access"`
 
 	// Path is the absolute path of the file this was read from.
 	Path string `yaml:"-"`
@@ -119,6 +122,10 @@ func (e *Estate) finish() error {
 		}
 	}
 
+	if err := e.finishAccess(); err != nil {
+		return err
+	}
+
 	seen := map[string]bool{}
 	for i := range e.Sources {
 		s := &e.Sources[i]
@@ -153,6 +160,33 @@ func (e *Estate) finish() error {
 			s.Service = s.ID
 		}
 	}
+	return nil
+}
+
+// finishAccess validates the access section when there is one. An empty
+// `access:` key decodes to nil and counts as absent.
+func (e *Estate) finishAccess() error {
+	a := e.Access
+	if a == nil {
+		return nil
+	}
+	a.TeamDomain = strings.TrimSpace(a.TeamDomain)
+	a.Audience = strings.TrimSpace(a.Audience)
+	if a.TeamDomain == "" {
+		return errors.New("access.team_domain: required when the access section is present")
+	}
+	if a.Audience == "" {
+		return errors.New("access.audience: required when the access section is present")
+	}
+	owners := make([]string, 0, len(a.Owners))
+	for i, o := range a.Owners {
+		o = strings.ToLower(strings.TrimSpace(o))
+		if !strings.Contains(o, "@") {
+			return fmt.Errorf("access.owners[%d]: %q is not an email address", i, a.Owners[i])
+		}
+		owners = append(owners, o)
+	}
+	a.Owners = owners
 	return nil
 }
 

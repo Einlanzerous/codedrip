@@ -124,7 +124,7 @@ func TestReviewRateErrors(t *testing.T) {
 	wantError(t, post(e.h, "/api/v1/review/a/rate", `{}`), 400, "bad_request")
 	wantError(t, post(e.h, "/api/v1/review/a/rate", `{"rating":"good","suggested":"meh"}`), 400, "bad_request")
 	wantError(t, post(e.h, "/api/v1/review/a/rate", `not json`), 400, "bad_request")
-	if rs, _ := e.st.ListAllReviews(context.Background()); len(rs) != 0 {
+	if rs, _ := e.st.ListAllReviews(context.Background(), domain.LocalUserID); len(rs) != 0 {
 		t.Errorf("a refused rating was recorded: %+v", rs)
 	}
 }
@@ -143,7 +143,7 @@ func TestReviewSuggestRoute(t *testing.T) {
 	}
 	wantError(t, post(e.h, "/api/v1/review/stale/suggest", `{"answer":"x"}`), 409, "conflict")
 	wantError(t, post(e.h, "/api/v1/review/nope/suggest", `{"answer":"x"}`), 404, "not_found")
-	if s, _ := e.st.ListSchedules(context.Background()); len(s) != 0 {
+	if s, _ := e.st.ListSchedules(context.Background(), domain.LocalUserID); len(s) != 0 {
 		t.Error("suggesting created a schedule")
 	}
 }

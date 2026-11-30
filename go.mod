@@ -3,6 +3,7 @@ module github.com/Einlanzerous/codedrip
 go 1.26.0
 
 require (
+	github.com/Einlanzerous/construct-server/pkg/cfaccess v1.1.0
 	github.com/bmatcuk/doublestar/v4 v4.10.7
 	github.com/open-spaced-repetition/go-fsrs/v3 v3.3.1
 	gopkg.in/yaml.v3 v3.0.1

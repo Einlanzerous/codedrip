@@ -26,6 +26,16 @@ export class ApiError extends Error {
   get noProvider(): boolean {
     return this.code === 'no_provider'
   }
+
+  /** The Access sign-in is invalid or expired: only a reload can renew it. */
+  get unauthorized(): boolean {
+    return this.status === 401
+  }
+
+  /** An owner-only action, or a caller with no learner (a service token). */
+  get forbidden(): boolean {
+    return this.status === 403
+  }
 }
 
 export interface RequestOptions {
@@ -63,8 +73,13 @@ export interface Client {
   request<T>(method: string, path: string, opts?: RequestOptions): Promise<T>
 }
 
+export interface ClientOptions {
+  /** Called on every 401, so the app can say the session expired wherever it happened. */
+  onUnauthorized?: () => void
+}
+
 /** `fetchImpl` is injectable so tests can pass a fake. */
-export function createClient(fetchImpl: FetchLike = (i, init) => fetch(i, init)): Client {
+export function createClient(fetchImpl: FetchLike = (i, init) => fetch(i, init), clientOpts: ClientOptions = {}): Client {
   return {
     async request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
       const init: RequestInit = {
@@ -80,7 +95,11 @@ export function createClient(fetchImpl: FetchLike = (i, init) => fetch(i, init))
         if (e instanceof DOMException && e.name === 'AbortError') throw e
         throw new ApiError(0, 'network', 'The server could not be reached.')
       }
-      if (!res.ok) throw await readError(res)
+      if (!res.ok) {
+        const err = await readError(res)
+        if (err.unauthorized) clientOpts.onUnauthorized?.()
+        throw err
+      }
       if (res.status === 204) return undefined as T
       try {
         return (await res.json()) as T
@@ -162,9 +181,13 @@ export function jobStatusText(job: Pick<Job, 'state'> | null | undefined): strin
   }
 }
 
-/** A user-facing sentence for any thrown value. */
+/** What a 401 means to the reader: the Access session is gone, and a reload signs in again. */
+export const SESSION_EXPIRED = 'Your session expired. Reload the page to sign in again.'
+
+/** A user-facing sentence for any thrown value. A 403 keeps the server's plain message. */
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) {
+    if (e.unauthorized) return SESSION_EXPIRED
     if (e.noProvider) return 'queued: no allowed model is up'
     if (e.code === 'network') return e.message
     return e.message

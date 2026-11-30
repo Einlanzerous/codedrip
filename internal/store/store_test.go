@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -97,7 +99,7 @@ func TestMigrateIdempotentAndOrdered(t *testing.T) {
 		_ = rows.Scan(&v)
 		got = append(got, v)
 	}
-	if want := []string{"0001_init", "0002_b", "0003_c"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"0001_init", "0002_b", "0002_users", "0003_c"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("versions = %v, want %v", got, want)
 	}
 }
@@ -377,41 +379,59 @@ func TestSchedulesAndReviews(t *testing.T) {
 	_ = s.CreateItem(ctx, card)
 	_ = s.CreateItem(ctx, other)
 
+	const me, alice = domain.LocalUserID, "alice@example.com"
 	last := ts(3)
-	sch := domain.Schedule{CardID: card.ID, Due: ts(10), Stability: 2.5, Difficulty: 5.1, ElapsedDays: 1,
+	sch := domain.Schedule{UserID: me, CardID: card.ID, Due: ts(10), Stability: 2.5, Difficulty: 5.1, ElapsedDays: 1,
 		ScheduledDays: 4, Reps: 2, Lapses: 1, FSRSState: 2, LastReview: &last}
 	if err := s.PutSchedule(ctx, &sch); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.GetSchedule(ctx, card.ID)
+	got, err := s.GetSchedule(ctx, me, card.ID)
 	if err != nil || !reflect.DeepEqual(got, sch) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 	sch.Reps = 3
 	sch.Due = ts(30)
 	_ = s.PutSchedule(ctx, &sch)
-	if got, _ = s.GetSchedule(ctx, card.ID); got.Reps != 3 {
+	if got, _ = s.GetSchedule(ctx, me, card.ID); got.Reps != 3 {
 		t.Errorf("put did not replace: %+v", got)
 	}
-	_ = s.PutSchedule(ctx, &domain.Schedule{CardID: other.ID, Due: ts(20)})
-	if _, err := s.GetSchedule(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+	_ = s.PutSchedule(ctx, &domain.Schedule{UserID: me, CardID: other.ID, Due: ts(20)})
+	if _, err := s.GetSchedule(ctx, me, "nope"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("err = %v", err)
 	}
-	due, err := s.ListDue(ctx, ts(25), 10)
+	// The same card has an independent row for a second user.
+	if err := s.PutSchedule(ctx, &domain.Schedule{UserID: alice, CardID: card.ID, Due: ts(1), Reps: 9}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = s.GetSchedule(ctx, me, card.ID); got.Reps != 3 {
+		t.Errorf("alice's schedule replaced mine: %+v", got)
+	}
+	if _, err := s.GetSchedule(ctx, alice, other.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a card I scheduled is new to alice, err = %v", err)
+	}
+	if err := s.PutSchedule(ctx, &domain.Schedule{CardID: card.ID, Due: ts(1)}); !errors.Is(err, ErrNoUser) {
+		t.Errorf("a schedule with no user: err = %v", err)
+	}
+	due, err := s.ListDue(ctx, me, ts(25), 10)
 	if err != nil || len(due) != 1 || due[0].CardID != other.ID {
 		t.Errorf("due = %+v, %v", due, err)
 	}
-	if due, _ = s.ListDue(ctx, ts(40), 1); len(due) != 1 || due[0].CardID != other.ID {
+	if due, _ = s.ListDue(ctx, me, ts(40), 1); len(due) != 1 || due[0].CardID != other.ID {
 		t.Errorf("limit/order = %+v", due)
 	}
-	if all, _ := s.ListSchedules(ctx); len(all) != 2 {
+	if all, _ := s.ListSchedules(ctx, me); len(all) != 2 {
 		t.Errorf("all = %d", len(all))
 	}
+	if all, _ := s.ListSchedules(ctx, alice); len(all) != 1 || all[0].Reps != 9 {
+		t.Errorf("alice's = %+v", all)
+	}
 
-	r1 := domain.Review{CardID: card.ID, Rating: domain.Good, Suggested: domain.Hard, Answer: "x", ReviewedAt: ts(5)}
-	r2 := domain.Review{CardID: card.ID, Rating: domain.Again, ReviewedAt: ts(15)}
-	r3 := domain.Review{CardID: other.ID, Rating: domain.Easy}
-	for _, r := range []*domain.Review{&r2, &r1, &r3} {
+	r1 := domain.Review{UserID: me, CardID: card.ID, Rating: domain.Good, Suggested: domain.Hard, Answer: "x", ReviewedAt: ts(5)}
+	r2 := domain.Review{UserID: me, CardID: card.ID, Rating: domain.Again, ReviewedAt: ts(15)}
+	r3 := domain.Review{UserID: me, CardID: other.ID, Rating: domain.Easy}
+	r4 := domain.Review{UserID: alice, CardID: card.ID, Rating: domain.Hard, ReviewedAt: ts(16)}
+	for _, r := range []*domain.Review{&r2, &r1, &r3, &r4} {
 		if err := s.AddReview(ctx, r); err != nil {
 			t.Fatal(err)
 		}
@@ -419,16 +439,145 @@ func TestSchedulesAndReviews(t *testing.T) {
 	if r3.ID == "" || r3.ReviewedAt.IsZero() {
 		t.Error("id and time should be filled")
 	}
-	list, _ := s.ListReviews(ctx, card.ID)
+	list, _ := s.ListReviews(ctx, me, card.ID)
 	if len(list) != 2 || list[0].ID != r1.ID || !reflect.DeepEqual(list[0], r1) {
 		t.Errorf("reviews = %+v", list)
 	}
-	since, _ := s.ReviewsSince(ctx, ts(10))
+	since, _ := s.ReviewsSince(ctx, me, ts(10))
 	if len(since) != 2 || since[0].ID != r2.ID {
 		t.Errorf("since = %+v", since)
 	}
-	if err := s.AddReview(ctx, &domain.Review{CardID: card.ID, Rating: "meh"}); err == nil {
+	if all, _ := s.ListAllReviews(ctx, alice); len(all) != 1 || all[0].ID != r4.ID {
+		t.Errorf("alice's log = %+v", all)
+	}
+	if err := s.AddReview(ctx, &domain.Review{UserID: me, CardID: card.ID, Rating: "meh"}); err == nil {
 		t.Error("a rating outside the set should be refused")
+	}
+	if err := s.AddReview(ctx, &domain.Review{CardID: card.ID, Rating: domain.Good}); !errors.Is(err, ErrNoUser) {
+		t.Errorf("a review with no user: err = %v", err)
+	}
+	if err := s.RecordReview(ctx, &domain.Schedule{UserID: me, CardID: card.ID, Due: ts(1)},
+		&domain.Review{UserID: alice, CardID: card.ID, Rating: domain.Good}); !errors.Is(err, ErrNoUser) {
+		t.Errorf("a schedule and review of two users: err = %v", err)
+	}
+}
+
+func TestLearns(t *testing.T) {
+	s := open(t)
+	mustSource(t, s, "src")
+	fact := newItem(domain.TypeFact, domain.StateApproved, "A", "a.go", 1)
+	_ = s.CreateItem(ctx, fact)
+	if err := s.AddLearn(ctx, domain.LocalUserID, fact.ID, ts(1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddLearn(ctx, domain.LocalUserID, fact.ID, ts(2)); !errors.Is(err, ErrExists) {
+		t.Errorf("second learn: err = %v", err)
+	}
+	if err := s.AddLearn(ctx, "alice@example.com", fact.ID, ts(2)); err != nil {
+		t.Errorf("another user's learn: %v", err)
+	}
+	if got, _ := s.LearnedBy(ctx, "bob@example.com"); len(got) != 0 {
+		t.Errorf("bob learned %v", got)
+	}
+	if err := s.DeleteLearn(ctx, "alice@example.com", fact.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.LearnedBy(ctx, "alice@example.com"); len(got) != 0 {
+		t.Errorf("delete left %v", got)
+	}
+	if got, _ := s.LearnedBy(ctx, domain.LocalUserID); !got[fact.ID] {
+		t.Errorf("mine = %v", got)
+	}
+	if err := s.AddLearn(ctx, "", fact.ID, ts(1)); !errors.Is(err, ErrNoUser) {
+		t.Errorf("no user: err = %v", err)
+	}
+}
+
+// TestMigrateUsersKeepsProgress builds a store at schema 0001 the way a real
+// one looked before progress was per user, then runs the real migrator over it.
+func TestMigrateUsersKeepsProgress(t *testing.T) {
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "old.db")+"?_pragma=foreign_keys(ON)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	schema1, err := fs.ReadFile(migrationFS, "0001_init.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(ctx, db, fstest.MapFS{"0001_init.up.sql": {Data: schema1}}); err != nil {
+		t.Fatal(err)
+	}
+	const at = "2026-11-01T10:00:00.000000000Z"
+	for _, q := range []string{
+		`INSERT INTO sources (id, kind, service, location, pin, sensitivity) VALUES ('src', 'git', 'A', '/x', 'HEAD', 'internal')`,
+		// a learned fact with a live card, a fact whose learned card was
+		// rejected, and a plain card
+		`INSERT INTO items (id, type, state, service, domain, prompt, answer, source_id, path, sha, blob_sha,
+			start_line, end_line, excerpt_text, quote, written_by, fact_id, created_at) VALUES
+			('f1', 'fact', 'approved', 'A', 'Data', 'p', 'a', 'src', 'a.go', 's', 'b', 1, 2, 't', 'q', 'w', '', '` + at + `'),
+			('f2', 'fact', 'approved', 'A', 'Data', 'p', 'a', 'src', 'a.go', 's', 'b', 1, 2, 't', 'q', 'w', '', '` + at + `'),
+			('c1', 'card', 'approved', 'A', 'Data', 'p', 'a', 'src', 'a.go', 's', 'b', 1, 2, 't', 'q', 'w', 'f1', '` + at + `'),
+			('c2', 'card', 'rejected', 'A', 'Data', 'p', 'a', 'src', 'a.go', 's', 'b', 1, 2, 't', 'q', 'w', 'f2', '` + at + `'),
+			('c3', 'card', 'approved', 'A', 'Data', 'p', 'a', 'src', 'b.go', 's', 'b', 1, 2, 't', 'q', 'w', '', '` + at + `')`,
+		`INSERT INTO schedules (card_id, due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, fsrs_state, last_review)
+			VALUES ('c1', '` + at + `', 2.5, 5, 1, 4, 2, 0, 2, '` + at + `'), ('c3', '` + at + `', 1, 6, 0, 1, 1, 1, 1, NULL)`,
+		`INSERT INTO reviews (id, card_id, rating, suggested, answer, reviewed_at)
+			VALUES ('r1', 'c1', 'good', 'hard', 'x', '` + at + `'), ('r2', 'c3', 'again', '', '', '` + at + `')`,
+		`INSERT INTO threads (id, mode, title, created_at, updated_at) VALUES ('t1', 'explain', 'q', '` + at + `', '` + at + `')`,
+		`INSERT INTO messages (id, thread_id, role, state, created_at) VALUES ('m1', 't1', 'user', 'done', '` + at + `')`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
+
+	for range 2 { // the second run must be a no-op
+		if err := migrate(ctx, db, migrationFS); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &Store{db: db}
+	schs, err := s.ListSchedules(ctx, domain.LocalUserID)
+	if err != nil || len(schs) != 2 || schs[0].Reps+schs[1].Reps != 3 {
+		t.Fatalf("schedules = %+v, %v", schs, err)
+	}
+	c1, err := s.GetSchedule(ctx, domain.LocalUserID, "c1")
+	if err != nil || c1.Stability != 2.5 || c1.ScheduledDays != 4 || c1.LastReview == nil {
+		t.Errorf("c1 = %+v, %v", c1, err)
+	}
+	revs, _ := s.ListAllReviews(ctx, domain.LocalUserID)
+	if len(revs) != 2 || revs[0].UserID != domain.LocalUserID || revs[0].Suggested != domain.Hard {
+		t.Errorf("reviews = %+v", revs)
+	}
+	ths, _ := s.ListThreads(ctx, domain.LocalUserID)
+	if len(ths) != 1 || ths[0].UserID != domain.LocalUserID {
+		t.Errorf("threads = %+v", ths)
+	}
+	if msgs, _ := s.ListMessages(ctx, "t1"); len(msgs) != 1 {
+		t.Errorf("messages = %+v", msgs)
+	}
+	learned, _ := s.LearnedBy(ctx, domain.LocalUserID)
+	if !reflect.DeepEqual(learned, map[string]bool{"f1": true}) {
+		t.Errorf("learned = %v, want f1 only (f2's card was rejected)", learned)
+	}
+	var orphans int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM schedules WHERE user_id != 'local'`).Scan(&orphans)
+	if orphans != 0 {
+		t.Errorf("%d schedules not the owner's", orphans)
+	}
+	// The new key holds a second user's row for the same card.
+	if err := s.PutSchedule(ctx, &domain.Schedule{UserID: "alice@example.com", CardID: "c1", Due: ts(1)}); err != nil {
+		t.Fatal(err)
+	}
+	if schs, _ := s.ListSchedules(ctx, domain.LocalUserID); len(schs) != 2 {
+		t.Errorf("owner's schedules = %d after alice's", len(schs))
+	}
+	var fk int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM pragma_foreign_key_check`).Scan(&fk)
+	if fk != 0 {
+		t.Errorf("%d foreign key violations", fk)
 	}
 }
 
@@ -506,18 +655,24 @@ func TestJobs(t *testing.T) {
 
 func TestThreadsAndMessages(t *testing.T) {
 	s := open(t)
-	t1 := domain.Thread{Mode: domain.ModeExplain, Title: "one", CreatedAt: ts(1), UpdatedAt: ts(1)}
-	t2 := domain.Thread{Mode: domain.ModeDeeper, Title: "two", CreatedAt: ts(2), UpdatedAt: ts(2)}
+	me := domain.LocalUserID
+	t1 := domain.Thread{UserID: me, Mode: domain.ModeExplain, Title: "one", CreatedAt: ts(1), UpdatedAt: ts(1)}
+	t2 := domain.Thread{UserID: me, Mode: domain.ModeDeeper, Title: "two", CreatedAt: ts(2), UpdatedAt: ts(2)}
+	theirs := domain.Thread{UserID: "alice@example.com", Mode: domain.ModeDeeper, Title: "three", CreatedAt: ts(3), UpdatedAt: ts(3)}
 	_ = s.CreateThread(ctx, &t1)
 	_ = s.CreateThread(ctx, &t2)
-	list, _ := s.ListThreads(ctx)
+	_ = s.CreateThread(ctx, &theirs)
+	list, _ := s.ListThreads(ctx, me)
 	if len(list) != 2 || list[0].ID != t2.ID {
 		t.Fatalf("threads = %+v", list)
+	}
+	if err := s.CreateThread(ctx, &domain.Thread{Mode: domain.ModeExplain, Title: "x"}); !errors.Is(err, ErrNoUser) {
+		t.Errorf("a thread with no user: err = %v", err)
 	}
 	if err := s.TouchThread(ctx, t1.ID); err != nil {
 		t.Fatal(err)
 	}
-	if list, _ = s.ListThreads(ctx); list[0].ID != t1.ID {
+	if list, _ = s.ListThreads(ctx, me); list[0].ID != t1.ID {
 		t.Error("touch should move the thread to the front")
 	}
 	got, err := s.GetThread(ctx, t2.ID)

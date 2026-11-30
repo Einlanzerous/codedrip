@@ -109,6 +109,36 @@ func TestLoadErrors(t *testing.T) {
 	}
 }
 
+func TestAccessSection(t *testing.T) {
+	e, err := Load(write(t, full))
+	if err != nil || e.Access != nil {
+		t.Fatalf("no section should leave Access nil: %+v, %v", e.Access, err)
+	}
+	e, err = Load(write(t, full+`
+access:
+  team_domain: " example.cloudflareaccess.com "
+  audience: aud-tag
+  owners: [" Owner@Example.com "]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Access.TeamDomain != "example.cloudflareaccess.com" || e.Access.Audience != "aud-tag" ||
+		len(e.Access.Owners) != 1 || e.Access.Owners[0] != "owner@example.com" {
+		t.Errorf("access = %+v", e.Access)
+	}
+	for name, body := range map[string]string{
+		"no team domain": "access:\n  audience: a\n",
+		"no audience":    "access:\n  team_domain: example.cloudflareaccess.com\n",
+		"bad owner":      "access:\n  team_domain: t\n  audience: a\n  owners: [nobody]\n",
+		"unknown key":    "access:\n  team_domain: t\n  audience: a\n  owner: [a@example.com]\n",
+	} {
+		if _, err := Load(write(t, full+body)); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+}
+
 func TestLoadMissing(t *testing.T) {
 	if _, err := Load(filepath.Join(t.TempDir(), "nope.yaml")); !os.IsNotExist(err) {
 		t.Fatalf("err = %v, want not-exist", err)

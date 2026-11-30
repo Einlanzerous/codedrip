@@ -8,7 +8,7 @@ import StateBlock from '@/components/StateBlock.vue'
 import { modelName, MODE_LABEL, shortSha } from '@/lib/format'
 import { completeMention, mentionQuery, parseMentions, removeMention } from '@/lib/mentions'
 import { useResource } from '@/state/resource'
-import { estateStore } from '@/state/shared'
+import { estateStore, isOwner } from '@/state/shared'
 
 const route = useRoute()
 
@@ -286,7 +286,7 @@ async function makeCards(m: Message) {
                     <li v-for="(s, i) in m.sources" :key="i" class="mono">{{ s.source_id }}/{{ s.path }} @{{ shortSha(s.sha) }}</li>
                   </ul>
                 </details>
-                <div v-if="m.id === lastAnswerId" class="acts">
+                <div v-if="m.id === lastAnswerId && isOwner" class="acts">
                   <button type="button" class="btn" :disabled="cardState[m.id] && !cardState[m.id]?.done && !cardState[m.id]?.error" @click="makeCards(m)">Make cards from this</button>
                   <span v-if="cardState[m.id]" class="card-s" :class="{ bad: cardState[m.id]?.error }" role="status">
                     {{ cardState[m.id]?.text }}

@@ -143,9 +143,32 @@ func serve(args []string, _ io.Writer) error {
 	defer func() { _ = a.Close() }()
 	logger.Info("estate loaded", "path", a.Estate.Path, "estate", a.Estate.ID, "store", a.Estate.Store)
 
+	deps := api.Deps{Version: buildVersion(), Commit: buildCommit(), App: a}
+	if acc := a.Estate.Access; acc != nil {
+		if v := devVerifier(logger); v != nil {
+			deps.Verifier = v
+		} else {
+			v, err := api.NewVerifier(*acc, logger)
+			if err != nil {
+				return fmt.Errorf("access: %w", err)
+			}
+			deps.Verifier = v
+			// The first fetch runs in the background so a Cloudflare outage
+			// does not stop the local path from serving; a request that needs
+			// keys before it lands fetches them itself.
+			go func() {
+				if err := v.Refresh(ctx); err != nil {
+					logger.Warn("cfaccess: first key fetch failed; assertions are refused until one succeeds", "error", err.Error())
+				}
+				v.Run(ctx)
+			}()
+		}
+		logger.Info("identity from Cloudflare Access", "team_domain", acc.TeamDomain, "owners", len(acc.Owners))
+	}
+
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           api.New(api.Deps{Version: buildVersion(), Commit: buildCommit(), App: a}),
+		Handler:           api.New(deps),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

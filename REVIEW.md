@@ -69,7 +69,28 @@ One estate per process and per store. A query, join, cache or file path that
 reads or writes a second estate's data, a sync or merge between estates, or a
 store path derived from anything but the loaded estate, is **Important**.
 
-### 6. Version reporting (PRINCIPLES §4)
+### 6. Users and identity (invariants 10 and 11)
+
+Each is **Important**:
+
+- a query on `schedules`, `reviews`, `learns` or `threads` that is not scoped to
+  the requesting user's id, or a write that takes the id from anywhere but
+  `userFrom(ctx)` (a body field, a query parameter);
+- a thread reachable by id from another user (it must be a 404, not a 403);
+- an owner-only action (Triage and its item actions, propose, flag, sync,
+  cards from a thread) registered without `ownerOnly`, or missing from the
+  route table in `TestNonOwnerIsRefusedOwnerRoutes`;
+- an assertion that fails verification and is then served as the local owner,
+  or a service-token principal admitted as a learner;
+- JWT verification written or copied here instead of imported from
+  `construct-server/pkg/cfaccess`;
+- the `codedrip_devauth` tag passed by a Make target, CI job or release, or
+  that verifier compiled into a normal build.
+
+A request with no assertion being the local owner is the design, not a hole.
+Do not report it.
+
+### 7. Version reporting (PRINCIPLES §4)
 
 `GET /healthz` keeps `{"status","version","sha"}` on every path, `Content-Type:
 application/json`, unauthenticated, and registered ahead of the SPA fallback. The
@@ -78,29 +99,30 @@ inferred from `go.mod`, `package.json`, `git describe` or a VCS stamp, or a
 Makefile that derives `VERSION` or `COMMIT` by default, is **Important**. The
 fallback to `dev` lives in code (`buildVersion()`), not in an `-X` default.
 
-### 7. API surface
+### 8. API surface
 
 - Every path under `/api/` answers JSON, a 404 included; none falls through to
   the SPA. A new route is registered above the `/api/` catch-all.
 - Errors use `{"error":{"code","message"}}` through `writeError`.
 - Unsafe methods are not exposed without a decision in the ticket about who may
-  call them; there is no auth in the service yet, so a route that returns an
-  estate's content to an unauthenticated caller needs a stated reason.
+  call them: every user, or the owner only (section 6). A route that returns
+  one user's progress to another, or the owner's config (`config_yaml` names
+  the owners) to a non-owner, is **Important**.
 
-### 8. Store
+### 9. Store
 
 - Migrations in `internal/store/migrations/` are never edited once merged to
   `main`; a change is a new file. Editing a released migration is **Important**.
 - SQLite stays the pure-Go driver with `CGO_ENABLED=0`. A cgo dependency is
   **Important**.
 
-### 9. No sample data (invariant 9)
+### 10. No sample data (invariant 9)
 
 Seed data, a hard-coded card, a lorem-ipsum lesson or a stub response in code that
 ships in the binary or the UI is **Important**. Test fixtures live in `_test.go`
 files and `testdata/`.
 
-### 10. Frontend (diffs that touch `.vue` or `.css`)
+### 11. Frontend (diffs that touch `.vue` or `.css`)
 
 The UI is built from the Claude Design artifact (`CLAUDE.md`, Conventions). The PR
 names the design and the screens checked and lists deliberate departures; a UI PR

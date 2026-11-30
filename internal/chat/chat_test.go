@@ -145,18 +145,18 @@ func TestWebClaims(t *testing.T) {
 func TestWebNeedsAProviderThatAllowsIt(t *testing.T) {
 	a := newFake("a", domain.Internal, false)
 	e := newEnv(t, config{providers: []*fake{a}, routing: []string{"a"}})
-	_, _, err := e.svc.CreateThread(e.ctx, Request{Message: retryQuestion, Web: true})
+	_, _, err := e.svc.CreateThread(e.ctx, domain.LocalUserID, Request{Message: retryQuestion, Web: true})
 	if codeOf(err) != generate.CodeBadRequest || !strings.Contains(err.Error(), "web") {
 		t.Fatalf("err = %v", err)
 	}
-	_, _, err = e.svc.CreateThread(e.ctx, Request{Message: retryQuestion, Web: true, Provider: "a"})
+	_, _, err = e.svc.CreateThread(e.ctx, domain.LocalUserID, Request{Message: retryQuestion, Web: true, Provider: "a"})
 	if codeOf(err) != generate.CodeBadRequest || !strings.Contains(err.Error(), "web research") {
 		t.Fatalf("named: err = %v", err)
 	}
 	// A web provider that may not see a private mention does not count either.
 	w := newFake("w", domain.Internal, true)
 	e = newEnv(t, config{providers: []*fake{w}, routing: []string{"w"}})
-	if _, _, err := e.svc.CreateThread(e.ctx, Request{Message: retryQuestion, Web: true, Mentions: []string{"vault"}}); codeOf(err) != generate.CodeBadRequest {
+	if _, _, err := e.svc.CreateThread(e.ctx, domain.LocalUserID, Request{Message: retryQuestion, Web: true, Mentions: []string{"vault"}}); codeOf(err) != generate.CodeBadRequest {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -165,12 +165,12 @@ func TestPrivateMentionWithAnInternalProviderIsRefused(t *testing.T) {
 	a := newFake("a", domain.Internal, false)
 	b := newFake("b", domain.Private, false)
 	e := newEnv(t, config{providers: []*fake{a, b}, routing: []string{"a", "b"}})
-	_, _, err := e.svc.CreateThread(e.ctx, Request{Message: retryQuestion, Mentions: []string{"vault"}, Provider: "a"})
+	_, _, err := e.svc.CreateThread(e.ctx, domain.LocalUserID, Request{Message: retryQuestion, Mentions: []string{"vault"}, Provider: "a"})
 	if codeOf(err) != generate.CodeBadRequest || !strings.Contains(err.Error(), "internal") || !strings.Contains(err.Error(), "private") {
 		t.Fatalf("err = %v", err)
 	}
 	// With a path prefix the source is still the private one.
-	_, _, err = e.svc.CreateThread(e.ctx, Request{Message: retryQuestion, Mentions: []string{"vault/vault"}, Provider: "a"})
+	_, _, err = e.svc.CreateThread(e.ctx, domain.LocalUserID, Request{Message: retryQuestion, Mentions: []string{"vault/vault"}, Provider: "a"})
 	if codeOf(err) != generate.CodeBadRequest {
 		t.Fatalf("prefix: err = %v", err)
 	}
@@ -178,7 +178,7 @@ func TestPrivateMentionWithAnInternalProviderIsRefused(t *testing.T) {
 		t.Errorf("a refused request reached a provider %d times", n)
 	}
 	// The private provider is fine.
-	if _, _, err := e.svc.CreateThread(e.ctx, Request{Message: retryQuestion, Mentions: []string{"vault"}, Provider: "b"}); err != nil {
+	if _, _, err := e.svc.CreateThread(e.ctx, domain.LocalUserID, Request{Message: retryQuestion, Mentions: []string{"vault"}, Provider: "b"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -263,7 +263,7 @@ func TestJobSensitivityIsWhatWasRetrieved(t *testing.T) {
 func TestPrivateMentionWithNoPrivateProviderWaits(t *testing.T) {
 	a := newFake("a", domain.Internal, false)
 	e := newEnv(t, config{providers: []*fake{a}, routing: []string{"a"}})
-	th, _, err := e.svc.CreateThread(e.ctx, Request{Message: retryQuestion, Mentions: []string{"vault"}})
+	th, _, err := e.svc.CreateThread(e.ctx, domain.LocalUserID, Request{Message: retryQuestion, Mentions: []string{"vault"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestPrivateMentionWithNoPrivateProviderWaits(t *testing.T) {
 	if job.Sensitivity != domain.Private {
 		t.Errorf("sensitivity = %s", job.Sensitivity)
 	}
-	_, msgs, _ := e.svc.Thread(e.ctx, th.ID)
+	_, msgs, _ := e.svc.Thread(e.ctx, domain.LocalUserID, th.ID)
 	if msgs[1].State != "pending" {
 		t.Errorf("a waiting job leaves the answer pending, got %s", msgs[1].State)
 	}
@@ -279,7 +279,7 @@ func TestPrivateMentionWithNoPrivateProviderWaits(t *testing.T) {
 		t.Error("the internal provider was sent a private source")
 	}
 	// The thread cannot take a second question while one is unanswered.
-	if _, _, err := e.svc.Send(e.ctx, th.ID, Request{Message: "and then?"}); codeOf(err) != generate.CodeConflict {
+	if _, _, err := e.svc.Send(e.ctx, domain.LocalUserID, th.ID, Request{Message: "and then?"}); codeOf(err) != generate.CodeConflict {
 		t.Errorf("send while pending: %v", err)
 	}
 }
@@ -289,7 +289,7 @@ func TestNamedProviderIsUsedOrTheJobWaits(t *testing.T) {
 	b := newFake("b", domain.Internal, false)
 	b.setDown(errors.New("connection refused"))
 	e := newEnv(t, config{providers: []*fake{a, b}, routing: []string{"a", "b"}})
-	th, _, err := e.svc.CreateThread(e.ctx, Request{Message: retryQuestion, Provider: "b"})
+	th, _, err := e.svc.CreateThread(e.ctx, domain.LocalUserID, Request{Message: retryQuestion, Provider: "b"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,11 +311,11 @@ func TestNamedProviderOutsideChatRoutingIsRefused(t *testing.T) {
 	a := newFake("a", domain.Internal, false)
 	g := newFake("grader", domain.Private, false) // configured, not a chat provider
 	e := newEnv(t, config{providers: []*fake{a, g}, routing: []string{"a"}})
-	_, _, err := e.svc.CreateThread(e.ctx, Request{Message: retryQuestion, Provider: "grader"})
+	_, _, err := e.svc.CreateThread(e.ctx, domain.LocalUserID, Request{Message: retryQuestion, Provider: "grader"})
 	if codeOf(err) != generate.CodeBadRequest || !strings.Contains(err.Error(), "chat routing") {
 		t.Fatalf("err = %v", err)
 	}
-	_, _, err = e.svc.CreateThread(e.ctx, Request{Message: retryQuestion, Provider: "nope"})
+	_, _, err = e.svc.CreateThread(e.ctx, domain.LocalUserID, Request{Message: retryQuestion, Provider: "nope"})
 	if codeOf(err) != generate.CodeBadRequest {
 		t.Fatalf("unknown provider: %v", err)
 	}
@@ -330,19 +330,49 @@ func TestRequestValidation(t *testing.T) {
 		"empty message":   {Message: "  "},
 		"bad mode":        {Message: "q", Mode: "ponder"},
 	} {
-		if _, _, err := e.svc.CreateThread(e.ctx, req); codeOf(err) != generate.CodeBadRequest {
+		if _, _, err := e.svc.CreateThread(e.ctx, domain.LocalUserID, req); codeOf(err) != generate.CodeBadRequest {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
-	ths, _ := e.svc.Threads(e.ctx)
+	ths, _ := e.svc.Threads(e.ctx, domain.LocalUserID)
 	if len(ths) != 0 {
 		t.Errorf("a refused request created %d threads", len(ths))
 	}
-	if _, _, err := e.svc.Send(e.ctx, "nope", Request{Message: "q"}); codeOf(err) != generate.CodeNotFound {
+	if _, _, err := e.svc.Send(e.ctx, domain.LocalUserID, "nope", Request{Message: "q"}); codeOf(err) != generate.CodeNotFound {
 		t.Errorf("send to a missing thread: %v", err)
 	}
-	if _, _, err := e.svc.Thread(e.ctx, "nope"); codeOf(err) != generate.CodeNotFound {
+	if _, _, err := e.svc.Thread(e.ctx, domain.LocalUserID, "nope"); codeOf(err) != generate.CodeNotFound {
 		t.Errorf("missing thread: %v", err)
+	}
+}
+
+// A thread belongs to the user who started it: anyone else gets not found on
+// every route that names it, and does not see it listed.
+func TestThreadsAreInvisibleAcrossUsers(t *testing.T) {
+	e := newEnv(t, internalOnly(answer("x", nil)))
+	const alice = "alice@example.com"
+	th, _, err := e.svc.CreateThread(e.ctx, domain.LocalUserID, Request{Message: retryQuestion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if th.UserID != domain.LocalUserID {
+		t.Errorf("thread user = %q", th.UserID)
+	}
+	e.settle(th.ID)
+	if ths, _ := e.svc.Threads(e.ctx, alice); len(ths) != 0 {
+		t.Errorf("alice lists %d threads", len(ths))
+	}
+	if _, _, err := e.svc.Thread(e.ctx, alice, th.ID); codeOf(err) != generate.CodeNotFound {
+		t.Errorf("alice reads my thread: %v", err)
+	}
+	if _, _, err := e.svc.Send(e.ctx, alice, th.ID, Request{Message: "q"}); codeOf(err) != generate.CodeNotFound {
+		t.Errorf("alice continues my thread: %v", err)
+	}
+	if _, err := e.svc.ProposeCards(e.ctx, alice, th.ID); codeOf(err) != generate.CodeNotFound {
+		t.Errorf("alice proposes from my thread: %v", err)
+	}
+	if _, msgs, err := e.svc.Thread(e.ctx, domain.LocalUserID, th.ID); err != nil || len(msgs) != 2 {
+		t.Errorf("my thread: %d messages, %v", len(msgs), err)
 	}
 }
 
@@ -385,7 +415,7 @@ func TestFollowUpIncludesHistoryAndKeepsTheScope(t *testing.T) {
 	}
 	e := newEnv(t, config{providers: []*fake{b}, routing: []string{"b"}})
 	th, _ := e.ask(Request{Message: "@svc " + retryQuestion, Mentions: []string{"svc"}})
-	_, msgs, err := e.svc.Send(e.ctx, th.ID, Request{Message: "and what about the backoff?"})
+	_, msgs, err := e.svc.Send(e.ctx, domain.LocalUserID, th.ID, Request{Message: "and what about the backoff?"})
 	if err != nil || len(msgs) != 2 || msgs[1].State != "pending" {
 		t.Fatalf("%v %+v", err, msgs)
 	}
@@ -417,7 +447,7 @@ func TestHistoryIsBounded(t *testing.T) {
 	e := newEnv(t, internalOnly(answer(strings.Repeat("long ", 2000), nil)))
 	th, _ := e.ask(Request{Message: retryQuestion})
 	for range 4 {
-		if _, _, err := e.svc.Send(e.ctx, th.ID, Request{Message: retryQuestion}); err != nil {
+		if _, _, err := e.svc.Send(e.ctx, domain.LocalUserID, th.ID, Request{Message: retryQuestion}); err != nil {
 			t.Fatal(err)
 		}
 		e.settle(th.ID)
@@ -470,7 +500,7 @@ func TestNothingUnredactedIsSent(t *testing.T) {
 	const token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789AB"
 	a := newFake("a", domain.Internal, false)
 	e := newEnv(t, config{providers: []*fake{a}, routing: []string{"a"}})
-	th, _, err := e.svc.CreateThread(e.ctx, Request{Message: retryQuestion + " My token is " + token})
+	th, _, err := e.svc.CreateThread(e.ctx, domain.LocalUserID, Request{Message: retryQuestion + " My token is " + token})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -490,7 +520,7 @@ func TestProposeCards(t *testing.T) {
 	if got := claimByText(m, "Three attempts."); got.Status != domain.Verified {
 		t.Fatalf("%+v", got)
 	}
-	jobs, err := e.svc.ProposeCards(e.ctx, th.ID)
+	jobs, err := e.svc.ProposeCards(e.ctx, domain.LocalUserID, th.ID)
 	if err != nil || len(jobs) != 1 || jobs[0].Kind != domain.JobGenerate {
 		t.Fatalf("%v %+v", err, jobs)
 	}
@@ -501,16 +531,16 @@ func TestProposeCards(t *testing.T) {
 	// With nothing verified there is nothing to ground a card in.
 	e = newEnv(t, internalOnly(answer("x", []map[string]any{claim("A guess.", "", 0)})))
 	th, _ = e.ask(Request{Message: retryQuestion})
-	if _, err := e.svc.ProposeCards(e.ctx, th.ID); codeOf(err) != generate.CodeConflict {
+	if _, err := e.svc.ProposeCards(e.ctx, domain.LocalUserID, th.ID); codeOf(err) != generate.CodeConflict {
 		t.Errorf("err = %v", err)
 	}
 	// Nor from the no-match answer, nor a missing thread.
 	e = newEnv(t, internalOnly(answer("x", nil)))
 	th, _ = e.ask(Request{Message: "helm ingress kubernetes certificates"})
-	if _, err := e.svc.ProposeCards(e.ctx, th.ID); codeOf(err) != generate.CodeConflict {
+	if _, err := e.svc.ProposeCards(e.ctx, domain.LocalUserID, th.ID); codeOf(err) != generate.CodeConflict {
 		t.Errorf("no-match: err = %v", err)
 	}
-	if _, err := e.svc.ProposeCards(e.ctx, "nope"); codeOf(err) != generate.CodeNotFound {
+	if _, err := e.svc.ProposeCards(e.ctx, domain.LocalUserID, "nope"); codeOf(err) != generate.CodeNotFound {
 		t.Errorf("missing: err = %v", err)
 	}
 }

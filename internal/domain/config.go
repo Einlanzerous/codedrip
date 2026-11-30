@@ -100,6 +100,19 @@ type GenerationSettings struct {
 	CardsPerRun int    `yaml:"cards_per_run" json:"cards_per_run"`
 }
 
+// AccessSettings turns on identity from Cloudflare Access. With it, a request
+// carrying an Access assertion is verified and becomes that user; a request
+// with none is still the local owner (see internal/api/identity.go).
+type AccessSettings struct {
+	// TeamDomain is the Zero Trust team domain, e.g. "example.cloudflareaccess.com".
+	TeamDomain string `yaml:"team_domain" json:"team_domain"`
+	// Audience is the Access application's AUD tag.
+	Audience string `yaml:"audience" json:"audience"`
+	// Owners are the emails that are the estate owner through Access. The
+	// loader lowercases and trims them.
+	Owners []string `yaml:"owners" json:"owners"`
+}
+
 // RedactionSettings extends the built-in redaction classes.
 type RedactionSettings struct {
 	DenyHosts []string `yaml:"deny_hosts" json:"deny_hosts"`

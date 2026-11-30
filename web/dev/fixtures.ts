@@ -381,9 +381,9 @@ export const stats: StatsInfo = {
 }
 
 export const threads: Thread[] = [
-  { id: 'th-1', mode: 'revisit', title: 'Postgres + RLS for agent isolation — still right?', created_at: daysAgo(1), updated_at: daysAgo(1) },
-  { id: 'th-2', mode: 'explain', title: 'How do Play Console tracks promote?', created_at: daysAgo(6), updated_at: daysAgo(6) },
-  { id: 'th-3', mode: 'deeper', title: 'Authentik ↔ Access: who trusts whom', created_at: daysAgo(14), updated_at: daysAgo(14) },
+  { id: 'th-1', user_id: 'local', mode: 'revisit', title: 'Postgres + RLS for agent isolation — still right?', created_at: daysAgo(1), updated_at: daysAgo(1) },
+  { id: 'th-2', user_id: 'local', mode: 'explain', title: 'How do Play Console tracks promote?', created_at: daysAgo(6), updated_at: daysAgo(6) },
+  { id: 'th-3', user_id: 'local', mode: 'deeper', title: 'Authentik ↔ Access: who trusts whom', created_at: daysAgo(14), updated_at: daysAgo(14) },
 ]
 
 export const threadMessages = (threadId: string): Message[] => [

@@ -230,7 +230,7 @@ func (e *env) settle(threadID string) []domain.Message {
 	e.t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
-		_, msgs, err := e.svc.Thread(e.ctx, threadID)
+		_, msgs, err := e.svc.Thread(e.ctx, domain.LocalUserID, threadID)
 		if err != nil {
 			e.t.Fatal(err)
 		}
@@ -270,7 +270,7 @@ func (e *env) waitJob(state domain.JobState) domain.Job {
 // ask creates a thread and waits for its answer.
 func (e *env) ask(req Request) (domain.Thread, domain.Message) {
 	e.t.Helper()
-	th, msgs, err := e.svc.CreateThread(e.ctx, req)
+	th, msgs, err := e.svc.CreateThread(e.ctx, domain.LocalUserID, req)
 	if err != nil {
 		e.t.Fatal(err)
 	}

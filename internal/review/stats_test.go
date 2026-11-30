@@ -19,7 +19,7 @@ import (
 func (e *env) schedule(id string, stab, elapsedDays float64) {
 	e.t.Helper()
 	last := t0.Add(-time.Duration(elapsedDays * 24 * float64(time.Hour)))
-	sch := domain.Schedule{CardID: id, Due: t0.Add(24 * time.Hour), Stability: stab, Difficulty: 5, FSRSState: 2, Reps: 2, ScheduledDays: 5, LastReview: &last}
+	sch := domain.Schedule{UserID: me, CardID: id, Due: t0.Add(24 * time.Hour), Stability: stab, Difficulty: 5, FSRSState: 2, Reps: 2, ScheduledDays: 5, LastReview: &last}
 	if err := e.st.PutSchedule(context.Background(), &sch); err != nil {
 		e.t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestGridMathsAndGaps(t *testing.T) {
 	// A service whose only cards are not approved has no row.
 	e.cardIn(domain.StateProposed, "ghost", "Security", "g", t0)
 
-	s, err := e.svc.Stats(ctx, t0)
+	s, err := e.svc.Stats(ctx, me, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,16 +98,16 @@ func TestRecall30d(t *testing.T) {
 	y := e.card("S", "Data", "y", t0)
 	rev := func(id string, r domain.Rating, daysAgo float64) {
 		at := t0.Add(-time.Duration(daysAgo * 24 * float64(time.Hour)))
-		if err := e.st.AddReview(ctx, &domain.Review{CardID: id, Rating: r, ReviewedAt: at}); err != nil {
+		if err := e.st.AddReview(ctx, &domain.Review{UserID: me, CardID: id, Rating: r, ReviewedAt: at}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	recall := func() *float64 {
-		s, err := e.svc.Stats(ctx, t0)
+		s, err := e.svc.Stats(ctx, me, t0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		td, err := e.svc.Today(ctx, t0)
+		td, err := e.svc.Today(ctx, me, t0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -140,14 +140,14 @@ func TestTodayCountsAndFocus(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		c := e.card("Xsvc", "Data", "", t0)
 		e.schedule(c.ID, 5, 20) // due, since schedule() sets due in the future below
-		s, _ := e.st.GetSchedule(ctx, c.ID)
+		s, _ := e.st.GetSchedule(ctx, me, c.ID)
 		s.Due = t0.Add(-time.Hour)
 		_ = e.st.PutSchedule(ctx, &s)
 	}
 	for i := 0; i < 2; i++ {
 		c := e.card("Ysvc", "Data", "", t0)
 		e.schedule(c.ID, 5, 20)
-		s, _ := e.st.GetSchedule(ctx, c.ID)
+		s, _ := e.st.GetSchedule(ctx, me, c.ID)
 		s.Due = t0.Add(-time.Hour)
 		_ = e.st.PutSchedule(ctx, &s)
 	}
@@ -182,7 +182,7 @@ func TestTodayCountsAndFocus(t *testing.T) {
 		}
 	}
 
-	td, err := e.svc.Today(ctx, t0)
+	td, err := e.svc.Today(ctx, me, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestTodayCountsAndFocus(t *testing.T) {
 
 func TestTodayEmptyEstateHasNoNulls(t *testing.T) {
 	e := newEnv(t, 8, time.UTC)
-	td, err := e.svc.Today(context.Background(), t0)
+	td, err := e.svc.Today(context.Background(), me, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestTodayEmptyEstateHasNoNulls(t *testing.T) {
 func TestMinutesRoundUp(t *testing.T) {
 	e := newEnv(t, 8, time.UTC)
 	e.card("S", "Data", "", t0)
-	td, _ := e.svc.Today(context.Background(), t0)
+	td, _ := e.svc.Today(context.Background(), me, t0)
 	if td.Due.Total != 1 || td.Due.Minutes != 1 {
 		t.Errorf("one card at 45 s is a minute: %+v", td.Due)
 	}
@@ -255,7 +255,7 @@ func TestFadingAndConcepts(t *testing.T) {
 	e.card("A", "Data", "unreviewed", t0) // no schedule: not fading
 	e.card("A", "Data", "", t0)           // no concept: not a concept
 
-	td, err := e.svc.Today(ctx, t0)
+	td, err := e.svc.Today(ctx, me, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestFadingAndConcepts(t *testing.T) {
 		}
 	}
 
-	cs, err := e.svc.Concepts(ctx, t0)
+	cs, err := e.svc.Concepts(ctx, me, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestDriftFromEvents(t *testing.T) {
 	ev("compose.yml", "x", "y", time.Hour, "note")              // not a drift event
 	ev("compose.yml", "old", "older", 40*24*time.Hour, "drift") // outside the window
 
-	s, err := e.svc.Stats(ctx, t0)
+	s, err := e.svc.Stats(ctx, me, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestAuthorshipSortedByShare(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s, err := e.svc.Stats(ctx, t0)
+	s, err := e.svc.Stats(ctx, me, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +370,7 @@ func TestStatsDueMatchesQueue(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		e.card("S", "Data", "", t0.Add(time.Duration(i)*time.Minute))
 	}
-	s, err := e.svc.Stats(context.Background(), t0)
+	s, err := e.svc.Stats(context.Background(), me, t0)
 	if err != nil {
 		t.Fatal(err)
 	}

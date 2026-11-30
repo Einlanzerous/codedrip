@@ -21,6 +21,12 @@ import (
 
 var t0 = time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 
+// me is the local owner; alice is a second learner on the same deck.
+const (
+	me    = domain.LocalUserID
+	alice = "alice@example.com"
+)
+
 // fakeProvider stands in for a model. down makes Up fail.
 type fakeProvider struct {
 	spec  domain.ProviderSpec
@@ -112,7 +118,7 @@ func (e *env) card(service, dom, concept string, approvedAt time.Time) domain.It
 
 func (e *env) rate(id string, r domain.Rating, now time.Time) domain.Schedule {
 	e.t.Helper()
-	sch, _, err := e.svc.Rate(context.Background(), id, r, "", "", now)
+	sch, _, err := e.svc.Rate(context.Background(), me, id, r, "", "", now)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -121,7 +127,7 @@ func (e *env) rate(id string, r domain.Rating, now time.Time) domain.Schedule {
 
 func (e *env) queue(now time.Time) []ReviewCard {
 	e.t.Helper()
-	out, err := e.svc.Queue(context.Background(), now)
+	out, err := e.svc.Queue(context.Background(), me, now)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -154,10 +160,10 @@ func TestFirstRatingOfANewCard(t *testing.T) {
 			e := newEnv(t, 8, time.UTC)
 			c := e.card("Svc", "Data", "k", t0)
 			ctx := context.Background()
-			if _, err := e.st.GetSchedule(ctx, c.ID); !errors.Is(err, store.ErrNotFound) {
+			if _, err := e.st.GetSchedule(ctx, me, c.ID); !errors.Is(err, store.ErrNotFound) {
 				t.Fatalf("approval must not create a schedule: %v", err)
 			}
-			sch, rev, err := e.svc.Rate(ctx, c.ID, tc.rating, "typed", domain.Hard, t0)
+			sch, rev, err := e.svc.Rate(ctx, me, c.ID, tc.rating, "typed", domain.Hard, t0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -178,11 +184,11 @@ func TestFirstRatingOfANewCard(t *testing.T) {
 			if rev.Rating != tc.rating || rev.Suggested != domain.Hard || rev.Answer != "typed" {
 				t.Errorf("review = %+v", rev)
 			}
-			stored, err := e.st.GetSchedule(ctx, c.ID)
+			stored, err := e.st.GetSchedule(ctx, me, c.ID)
 			if err != nil || !reflect.DeepEqual(stored, sch) {
 				t.Errorf("stored schedule differs: %+v vs %+v (%v)", stored, sch, err)
 			}
-			if rs, _ := e.st.ListReviews(ctx, c.ID); len(rs) != 1 || rs[0].Rating != tc.rating {
+			if rs, _ := e.st.ListReviews(ctx, me, c.ID); len(rs) != 1 || rs[0].Rating != tc.rating {
 				t.Errorf("reviews = %+v", rs)
 			}
 		})
@@ -306,7 +312,7 @@ func TestOnlyApprovedCardsAreQueued(t *testing.T) {
 	for _, st := range states {
 		c := e.cardIn(st, "Svc", "Data", "x", t0)
 		// A schedule row that is due must not bring the card back.
-		if err := e.st.PutSchedule(ctx, &domain.Schedule{CardID: c.ID, Due: t0.Add(-time.Hour), Stability: 3, Difficulty: 5, FSRSState: 2, LastReview: &t0}); err != nil {
+		if err := e.st.PutSchedule(ctx, &domain.Schedule{UserID: me, CardID: c.ID, Due: t0.Add(-time.Hour), Stability: 3, Difficulty: 5, FSRSState: 2, LastReview: &t0}); err != nil {
 			t.Fatal(err)
 		}
 		others = append(others, c.ID)
@@ -357,21 +363,21 @@ func TestRateRefusals(t *testing.T) {
 	ctx := context.Background()
 	for _, st := range []domain.ItemState{domain.StateStale, domain.StateFlagged, domain.StateProposed, domain.StateBlocked, domain.StateRejected} {
 		c := e.cardIn(st, "Svc", "Data", "x", t0)
-		if _, _, err := e.svc.Rate(ctx, c.ID, domain.Good, "", "", t0); !errors.Is(err, ErrNotReviewable) {
+		if _, _, err := e.svc.Rate(ctx, me, c.ID, domain.Good, "", "", t0); !errors.Is(err, ErrNotReviewable) {
 			t.Errorf("%s: err = %v", st, err)
 		}
 	}
-	if _, _, err := e.svc.Rate(ctx, "nope", domain.Good, "", "", t0); !errors.Is(err, store.ErrNotFound) {
+	if _, _, err := e.svc.Rate(ctx, me, "nope", domain.Good, "", "", t0); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("unknown card: %v", err)
 	}
 	c := e.card("Svc", "Data", "x", t0)
-	if _, _, err := e.svc.Rate(ctx, c.ID, "meh", "", "", t0); !errors.Is(err, ErrBadRating) {
+	if _, _, err := e.svc.Rate(ctx, me, c.ID, "meh", "", "", t0); !errors.Is(err, ErrBadRating) {
 		t.Errorf("bad rating: %v", err)
 	}
-	if _, _, err := e.svc.Rate(ctx, c.ID, domain.Good, "", "meh", t0); !errors.Is(err, ErrBadRating) {
+	if _, _, err := e.svc.Rate(ctx, me, c.ID, domain.Good, "", "meh", t0); !errors.Is(err, ErrBadRating) {
 		t.Errorf("bad suggestion: %v", err)
 	}
-	if rs, _ := e.st.ListAllReviews(ctx); len(rs) != 0 {
+	if rs, _ := e.st.ListAllReviews(ctx, me); len(rs) != 0 {
 		t.Errorf("a refused rating wrote a review: %+v", rs)
 	}
 }
@@ -403,28 +409,28 @@ func TestScheduleRoundTripIsLossless(t *testing.T) {
 	at := t0.Add(123456789 * time.Nanosecond) // sub-second precision must survive
 	for _, r := range []domain.Rating{domain.Good, domain.Good, domain.Good, domain.Again, domain.Hard, domain.Easy} {
 		sch := e.rate(c.ID, r, at)
-		got, err := e.st.GetSchedule(ctx, c.ID)
+		got, err := e.st.GetSchedule(ctx, me, c.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !reflect.DeepEqual(got, sch) {
 			t.Fatalf("store round trip:\n got %+v\nwant %+v", got, sch)
 		}
-		if back := fromCard(c.ID, toCard(got)); !reflect.DeepEqual(back, got) {
+		if back := fromCard(me, c.ID, toCard(got)); !reflect.DeepEqual(back, got) {
 			t.Fatalf("card mapping:\n got %+v\nwant %+v", back, got)
 		}
 		at = sch.Due
 	}
 	// A schedule that has never been reviewed has a nil LastReview, not year 1.
-	z := domain.Schedule{CardID: c.ID, Due: t0, FSRSState: 0}
-	if back := fromCard(c.ID, toCard(z)); back.LastReview != nil {
+	z := domain.Schedule{UserID: me, CardID: c.ID, Due: t0, FSRSState: 0}
+	if back := fromCard(me, c.ID, toCard(z)); back.LastReview != nil {
 		t.Errorf("nil LastReview came back as %v", back.LastReview)
 	}
 }
 
 func TestRetrievabilityUsesTheForgettingCurve(t *testing.T) {
 	e := newEnv(t, 8, time.UTC)
-	sch := domain.Schedule{CardID: "x", Due: t0, Stability: 10, Difficulty: 5, FSRSState: 2, LastReview: &t0}
+	sch := domain.Schedule{UserID: me, CardID: "x", Due: t0, Stability: 10, Difficulty: 5, FSRSState: 2, LastReview: &t0}
 	// FSRS defines stability as the time for retrievability to fall to 90%.
 	if got := e.svc.Retrievability(sch, t0.Add(10*24*time.Hour)); math.Abs(got-0.9) > 1e-9 {
 		t.Errorf("R(S) = %v, want 0.9", got)

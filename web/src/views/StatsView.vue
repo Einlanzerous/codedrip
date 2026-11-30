@@ -5,7 +5,7 @@ import AppShell from '@/components/AppShell.vue'
 import StateBlock from '@/components/StateBlock.vue'
 import { pct, relativeTime, shortSha } from '@/lib/format'
 import { useResource } from '@/state/resource'
-import { todayStore } from '@/state/shared'
+import { isOwner, todayStore } from '@/state/shared'
 
 const stats = useResource((signal) => api.stats(signal))
 const data = stats.data
@@ -102,7 +102,7 @@ async function propose(g: GapEntry) {
               <h2 id="mtx" class="h-section">How well you know your estate</h2>
               <span class="cap">average recall chance per service × domain · dashed = no cards yet</span>
             </div>
-            <p v-if="!data.grid.length" class="none">No approved cards yet, so there is nothing to grade. Approve some in <RouterLink to="/triage">Triage</RouterLink>.</p>
+            <p v-if="!data.grid.length" class="none">No approved cards yet, so there is nothing to grade.<template v-if="isOwner"> Approve some in <RouterLink to="/triage">Triage</RouterLink>.</template></p>
             <div v-else class="scroll">
               <table class="grid">
                 <thead>
@@ -142,7 +142,7 @@ async function propose(g: GapEntry) {
                       {{ shortSha(d.old_sha) }} → {{ shortSha(d.new_sha) }} · {{ d.cards }} {{ d.cards === 1 ? 'card' : 'cards' }}<template v-if="d.concepts.length"> ({{ d.concepts.join(', ') }})</template>
                     </div>
                   </div>
-                  <RouterLink :to="{ path: '/triage', query: { queue: 'stale' } }" class="reverify">Re-verify</RouterLink>
+                  <RouterLink v-if="isOwner" :to="{ path: '/triage', query: { queue: 'stale' } }" class="reverify">Re-verify</RouterLink>
                 </li>
               </ul>
             </section>
@@ -158,7 +158,7 @@ async function propose(g: GapEntry) {
                     <div class="gap-m">{{ g.mentions }} {{ g.mentions === 1 ? 'mention' : 'mentions' }} · last {{ relativeTime(g.last_at) }}</div>
                     <div v-if="proposing[g.topic]" class="gap-m" role="status">{{ proposing[g.topic] }}</div>
                   </div>
-                  <button type="button" class="btn btn--ghost" :disabled="!!proposing[g.topic]" @click="propose(g)">Propose cards</button>
+                  <button v-if="isOwner" type="button" class="btn btn--ghost" :disabled="!!proposing[g.topic]" @click="propose(g)">Propose cards</button>
                 </li>
               </ul>
             </section>

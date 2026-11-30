@@ -529,7 +529,7 @@ func TestFactAutoApprovalRule(t *testing.T) {
 	if err != nil || approved.State != domain.StateApproved || approved.ApprovedAt == nil {
 		t.Fatalf("approve: %v %+v", err, approved)
 	}
-	if _, err := e.st.GetSchedule(e.ctx, it.ID); !errors.Is(err, store.ErrNotFound) {
+	if _, err := e.st.GetSchedule(e.ctx, domain.LocalUserID, it.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("approval must not create a schedule: %v", err)
 	}
 }

@@ -17,11 +17,11 @@ import (
 func (e *env) tableCounts() (schedules, reviews int, states map[string]domain.ItemState) {
 	e.t.Helper()
 	ctx := context.Background()
-	ss, err := e.st.ListSchedules(ctx)
+	ss, err := e.st.ListSchedules(ctx, me)
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	rs, err := e.st.ListAllReviews(ctx)
+	rs, err := e.st.ListAllReviews(ctx, me)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestSuggestWritesOnlyTheJobResult(t *testing.T) {
 			t.Errorf("grading changed item %s: %s -> %s", id, st, st1[id])
 		}
 	}
-	if _, err := e.st.GetSchedule(ctx, c.ID); !errors.Is(err, store.ErrNotFound) {
+	if _, err := e.st.GetSchedule(ctx, me, c.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Error("grading created a schedule")
 	}
 

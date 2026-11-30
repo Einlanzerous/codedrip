@@ -77,11 +77,20 @@ export interface Item {
 }
 
 /** An approved fact from GET /facts; `learned` says a card was already made from it. */
+/** GET /me: who the request is for. `id` is `local` for the owner, the email otherwise. */
+export interface User {
+  id: string
+  email: string
+  owner: boolean
+  via: 'local' | 'access'
+}
+
 export interface FactItem extends Item {
   learned: boolean
 }
 
 export interface Schedule {
+  user_id: string
   card_id: string
   due: string
   stability: number
@@ -96,6 +105,7 @@ export interface Schedule {
 
 export interface Review {
   id: string
+  user_id: string
   card_id: string
   rating: Rating
   suggested?: Rating
@@ -145,6 +155,7 @@ export interface Job {
 
 export interface Thread {
   id: string
+  user_id: string
   mode: ThreadMode
   title: string
   created_at: string
@@ -196,8 +207,9 @@ export interface EstateInfo {
   meta: string
   peers: Peer[]
   store: string
-  config_path: string
-  config_yaml: string
+  /** Left out for a user who is not the owner: the file names the owners. */
+  config_path?: string
+  config_yaml?: string
   sources: Source[]
   providers: Provider[]
   routing: { writer: string[]; checker: string[]; grader: string[]; chat: string[]; rules: string[] }

@@ -12,9 +12,11 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Einlanzerous/codedrip/internal/app"
+	"github.com/Einlanzerous/codedrip/internal/domain"
 	"github.com/Einlanzerous/codedrip/internal/estate"
 	"github.com/Einlanzerous/codedrip/internal/review"
 	"github.com/Einlanzerous/codedrip/internal/source"
@@ -48,10 +50,18 @@ type Deps struct {
 	// Review serves the queue, ratings, stats and today routes. Filled from App
 	// when that is set.
 	Review *review.Service
+	// Verifier checks Cloudflare Access assertions when the estate has an
+	// access section. serve passes the real one; tests pass a fake.
+	Verifier Verifier
 }
 
 type api struct {
 	Deps
+	// access is the estate's access section, nil when there is none.
+	access *domain.AccessSettings
+	owners map[string]bool
+	// unconfiguredOnce logs the "assertions but no access section" warning once.
+	unconfiguredOnce sync.Once
 }
 
 // New returns the router. /healthz and the /api/ catch-all are registered
@@ -77,15 +87,29 @@ func New(deps Deps) http.Handler {
 		}
 	}
 	a := &api{Deps: deps}
+	if deps.Estate != nil && deps.Estate.Access != nil {
+		a.access = deps.Estate.Access
+		a.owners = map[string]bool{}
+		for _, o := range a.access.Owners {
+			a.owners[o] = true
+		}
+	}
+
+	// Every /api/ route, the JSON 404 included, runs behind identify.
+	// /healthz and the SPA shell do not: health is unauthenticated by
+	// PRINCIPLES §4, and the shell holds no estate data.
+	apiMux := http.NewServeMux()
+	// Register /api/ routes here, above the catch-all.
+	apiMux.HandleFunc("GET /api/v1/me", a.me)
+	a.registerEstate(apiMux)
+	a.registerItems(apiMux)
+	a.registerReview(apiMux)
+	a.registerChat(apiMux)
+	apiMux.HandleFunc("/api/", a.apiNotFound)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.healthz)
-	// Register /api/ routes here, above the catch-all.
-	a.registerEstate(mux)
-	a.registerItems(mux)
-	a.registerReview(mux)
-	a.registerChat(mux)
-	mux.HandleFunc("/api/", a.apiNotFound)
+	mux.Handle("/api/", a.identify(apiMux))
 	mux.Handle("/", a.spa())
 	return mux
 }

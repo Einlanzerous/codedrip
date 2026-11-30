@@ -11,7 +11,7 @@ import (
 func scanThread(sc scanner) (domain.Thread, error) {
 	var t domain.Thread
 	var mode, created, updated string
-	if err := sc.Scan(&t.ID, &mode, &t.Title, &created, &updated); err != nil {
+	if err := sc.Scan(&t.ID, &t.UserID, &mode, &t.Title, &created, &updated); err != nil {
 		return t, err
 	}
 	t.Mode = domain.ThreadMode(mode)
@@ -23,24 +23,30 @@ func scanThread(sc scanner) (domain.Thread, error) {
 	return t, err
 }
 
-// CreateThread inserts a thread, filling its id and times when empty.
+// CreateThread inserts a thread, filling its id and times when empty. The
+// thread must name its user.
 func (s *Store) CreateThread(ctx context.Context, t *domain.Thread) error {
+	if t.UserID == "" {
+		return ErrNoUser
+	}
 	t.ID = idOr(t.ID)
 	t.CreatedAt = nowIfZero(t.CreatedAt)
 	t.UpdatedAt = nowIfZero(t.UpdatedAt)
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO threads (id, mode, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
-		t.ID, string(t.Mode), t.Title, fmtTime(t.CreatedAt), fmtTime(t.UpdatedAt))
+		`INSERT INTO threads (`+threadCols+`) VALUES (?, ?, ?, ?, ?, ?)`,
+		t.ID, t.UserID, string(t.Mode), t.Title, fmtTime(t.CreatedAt), fmtTime(t.UpdatedAt))
 	if err != nil {
 		return fmt.Errorf("store: create thread: %w", err)
 	}
 	return nil
 }
 
-// ListThreads returns threads, most recently touched first.
-func (s *Store) ListThreads(ctx context.Context) ([]domain.Thread, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, mode, title, created_at, updated_at
-		FROM threads ORDER BY updated_at DESC, id`)
+const threadCols = `id, user_id, mode, title, created_at, updated_at`
+
+// ListThreads returns one user's threads, most recently touched first.
+func (s *Store) ListThreads(ctx context.Context, userID string) ([]domain.Thread, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+threadCols+`
+		FROM threads WHERE user_id = ? ORDER BY updated_at DESC, id`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("store: list threads: %w", err)
 	}
@@ -56,10 +62,11 @@ func (s *Store) ListThreads(ctx context.Context) ([]domain.Thread, error) {
 	return out, rows.Err()
 }
 
-// GetThread returns one thread.
+// GetThread returns one thread whoever owns it: the chat job reads it this way.
+// A request on behalf of a user checks Thread.UserID (chat.Service does).
 func (s *Store) GetThread(ctx context.Context, id string) (domain.Thread, error) {
 	t, err := scanThread(s.db.QueryRowContext(ctx,
-		`SELECT id, mode, title, created_at, updated_at FROM threads WHERE id = ?`, id))
+		`SELECT `+threadCols+` FROM threads WHERE id = ?`, id))
 	if err != nil {
 		return t, notFound(err)
 	}
