@@ -1,4 +1,5 @@
 // Typed wrappers for every endpoint in docs/api.md.
+import { sessionExpired } from '@/state/session'
 import { createClient, pollJob, type Client, type PollOptions } from './client'
 import type {
   ChatBody,
@@ -19,6 +20,7 @@ import type {
   TodayInfo,
   TriageList,
   TriageQueue,
+  User,
 } from './types'
 
 export * from './client'
@@ -32,12 +34,13 @@ export function createApi(client: Client) {
 
   return {
     client,
+    me: (signal?: AbortSignal) => get<User>('/me', undefined, signal),
     estate: (signal?: AbortSignal) => get<EstateInfo>('/estate', undefined, signal),
     syncSources: () => post<{ started: boolean }>('/sources/sync'),
     today: (signal?: AbortSignal) => get<TodayInfo>('/today', undefined, signal),
     facts: (service?: string, signal?: AbortSignal) =>
       get<Page<FactItem>>('/facts', { service, limit: 200 }, signal),
-    learn: (factId: string) => post<{ job: Job }>(`/facts/${id(factId)}/learn`),
+    learn: (factId: string) => post<{ job: Job | null }>(`/facts/${id(factId)}/learn`),
 
     reviewQueue: (signal?: AbortSignal) => get<Page<ReviewCard>>('/review/queue', undefined, signal),
     suggest: (cardId: string, answer: string) => post<{ job: Job }>(`/review/${id(cardId)}/suggest`, { answer }),
@@ -71,4 +74,10 @@ export function createApi(client: Client) {
 
 export type Api = ReturnType<typeof createApi>
 
-export const api: Api = createApi(createClient())
+export const api: Api = createApi(
+  createClient(undefined, {
+    onUnauthorized: () => {
+      sessionExpired.value = true
+    },
+  }),
+)

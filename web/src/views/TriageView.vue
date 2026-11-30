@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, ApiError, errorText, jobStatusText, type Item, type TriageList, type TriageQueue } from '@/api'
 import AppShell from '@/components/AppShell.vue'
@@ -9,7 +9,7 @@ import StateBlock from '@/components/StateBlock.vue'
 import { kindLabel, modelName, shortSha } from '@/lib/format'
 import { approveBlock, itemStatus } from '@/lib/triage'
 import { useResource } from '@/state/resource'
-import { todayStore } from '@/state/shared'
+import { isOwner, meStore, todayStore } from '@/state/shared'
 
 const QUEUES: { id: TriageQueue; label: string }[] = [
   { id: 'proposed', label: 'Proposed' },
@@ -50,7 +50,16 @@ async function load() {
   }
 }
 
-onMounted(load)
+// Triage is the owner's: a learner is never sent its 403, and the owner's
+// first load waits for /me to say who this is.
+watch(
+  isOwner,
+  (owner) => {
+    if (owner) void load()
+  },
+  { immediate: true },
+)
+const learner = computed(() => meStore.data.value !== null && !isOwner.value)
 
 watch(
   () => route.query.queue,
@@ -153,100 +162,114 @@ const loading = computed(() => list.loading.value && !items.value.length)
 
 <template>
   <AppShell>
-    <header class="head">
-      <div>
-        <h1 class="h1">Triage</h1>
-        <p class="lede">Nothing reaches your deck until it passes the grounding checks and you approve it. A card that can't cite its source is a failed card — it is never published.</p>
-      </div>
-      <div class="tabs" role="tablist" aria-label="Queue">
-        <button
-          v-for="q in QUEUES"
-          :id="`tab-${q.id}`"
-          :key="q.id"
-          type="button"
-          role="tab"
-          class="tab"
-          :class="{ on: queue === q.id }"
-          :aria-selected="queue === q.id"
-          aria-controls="triage-panel"
-          :tabindex="queue === q.id ? 0 : -1"
-          @click="setQueue(q.id)"
-        >
-          {{ q.label }}<template v-if="counts"> · {{ counts[q.id] }}</template>
-        </button>
-      </div>
-    </header>
-
-    <div id="triage-panel" role="tabpanel" :aria-labelledby="`tab-${queue}`">
-      <StateBlock :loading="loading" :error="items.length ? null : list.error.value" :empty="!items.length" @retry="load">
-        <template #empty>{{ EMPTY[queue] }}</template>
-        <div class="split">
-          <ul class="list" :aria-label="`${QUEUES.find((q) => q.id === queue)?.label} items`">
-            <li v-for="i in items" :key="i.id">
-              <button type="button" class="row" :class="{ sel: selected?.id === i.id }" :aria-current="selected?.id === i.id ? 'true' : undefined" @click="select(i)">
-                <span class="row-top">
-                  <span>{{ heading(i) }}<template v-if="i.type === 'card' && i.kind"> · {{ kindLabel(i.kind) }}</template> · {{ i.service }}</span>
-                  <span class="status" :class="`s-${itemStatus(i).tone}`">{{ itemStatus(i).label }}</span>
-                </span>
-                <span class="row-q">{{ i.prompt }}</span>
-                <span class="row-from">{{ i.excerpt?.path ? `${i.excerpt.source_id} @${shortSha(i.excerpt.sha)}` : i.origin }}</span>
-              </button>
-            </li>
-          </ul>
-
-          <section v-if="selected" class="detail" aria-labelledby="sel">
-            <div class="pills">
-              <span class="pill pill--info">{{ selected.type === 'fact' ? 'Fact' : kindLabel(selected.kind) || 'Card' }}</span>
-              <span class="pill">{{ selected.service }} · {{ selected.domain }}</span>
-              <span v-if="selected.origin" class="pill">from: {{ selected.origin }}</span>
-            </div>
-
-            <p v-if="selected.state === 'stale' && selected.stale_reason" class="reason reason--warn">Stale: {{ selected.stale_reason }}</p>
-            <p v-if="selected.state === 'flagged' && selected.flag_reason" class="reason reason--bad">You flagged it: {{ selected.flag_reason }}</p>
-
-            <template v-if="!editing">
-              <h2 id="sel" class="sel-h">{{ selected.prompt }}</h2>
-              <div class="answer"><RichText :text="selected.answer" /></div>
-            </template>
-            <form v-else class="edit" @submit.prevent="saveEdit">
-              <label for="edit-prompt" class="lbl">{{ selected.type === 'fact' ? 'Fact' : 'Question' }}</label>
-              <textarea id="edit-prompt" v-model="editPrompt" rows="3"></textarea>
-              <label for="edit-answer" class="lbl">{{ selected.type === 'fact' ? 'Why it matters' : 'Answer' }}</label>
-              <textarea id="edit-answer" v-model="editAnswer" rows="5"></textarea>
-              <p class="hint">Saving re-runs the deterministic checks.</p>
-              <div class="edit-actions">
-                <button type="submit" class="btn btn--primary" :disabled="busy !== null || !editPrompt.trim() || !editAnswer.trim()">Save</button>
-                <button type="button" class="btn" @click="editing = false">Cancel</button>
-              </div>
-            </form>
-
-            <p v-if="selected.excerpt?.path" class="src">
-              Pinned to <span class="mono">{{ selected.excerpt.source_id }}/{{ selected.excerpt.path }} @{{ shortSha(selected.excerpt.sha) }}</span>
-            </p>
-
-            <div v-if="selected.checks.length">
-              <h3 class="h3">Grounding checks</h3>
-              <ChecksList :checks="selected.checks" />
-            </div>
-
-            <div class="actions">
-              <button v-if="queue !== 'stale' && canApprove" type="button" class="btn btn--primary" :disabled="block !== null || busy !== null || editing" aria-describedby="approve-why" @click="approve">{{ approveLabel }}</button>
-              <button v-if="queue === 'stale'" type="button" class="btn btn--primary" :disabled="busy !== null || editing" @click="reverify">Re-verify</button>
-              <button type="button" class="btn" :disabled="busy !== null || editing" @click="startEdit">Edit</button>
-              <button type="button" class="btn" :disabled="busy !== null || editing" @click="regenerate">Regenerate from source</button>
-              <button type="button" class="btn" :disabled="busy !== null || editing" @click="reject">Reject</button>
-              <span class="by">Proposed by {{ modelName(selected.written_by) }} · {{ selected.checked_by ? `checked by ${modelName(selected.checked_by)}` : 'not checked: blocked first' }}</span>
-            </div>
-            <p v-if="block && queue !== 'stale'" id="approve-why" class="reason reason--bad">Cannot be approved: {{ block }}</p>
-            <p v-if="message" class="msg" :class="`msg--${message.tone}`" :role="message.tone === 'error' ? 'alert' : 'status'">{{ message.text }}</p>
-          </section>
-        </div>
-      </StateBlock>
+    <div v-if="learner" class="state-box owner-only" role="status">
+      <p class="owner-h">Triage is the estate owner's.</p>
+      <p>Proposed, stale and flagged cards are approved here by the owner. Approved cards reach your deck on their own, and your progress on them is yours.</p>
     </div>
+    <StateBlock v-else-if="!isOwner" :loading="meStore.loading.value || !meStore.error.value" :error="meStore.error.value" @retry="meStore.load()" />
+    <template v-else>
+      <header class="head">
+        <div>
+          <h1 class="h1">Triage</h1>
+          <p class="lede">Nothing reaches your deck until it passes the grounding checks and you approve it. A card that can't cite its source is a failed card — it is never published.</p>
+        </div>
+        <div class="tabs" role="tablist" aria-label="Queue">
+          <button
+            v-for="q in QUEUES"
+            :id="`tab-${q.id}`"
+            :key="q.id"
+            type="button"
+            role="tab"
+            class="tab"
+            :class="{ on: queue === q.id }"
+            :aria-selected="queue === q.id"
+            aria-controls="triage-panel"
+            :tabindex="queue === q.id ? 0 : -1"
+            @click="setQueue(q.id)"
+          >
+            {{ q.label }}<template v-if="counts"> · {{ counts[q.id] }}</template>
+          </button>
+        </div>
+      </header>
+
+      <div id="triage-panel" role="tabpanel" :aria-labelledby="`tab-${queue}`">
+        <StateBlock :loading="loading" :error="items.length ? null : list.error.value" :empty="!items.length" @retry="load">
+          <template #empty>{{ EMPTY[queue] }}</template>
+          <div class="split">
+            <ul class="list" :aria-label="`${QUEUES.find((q) => q.id === queue)?.label} items`">
+              <li v-for="i in items" :key="i.id">
+                <button type="button" class="row" :class="{ sel: selected?.id === i.id }" :aria-current="selected?.id === i.id ? 'true' : undefined" @click="select(i)">
+                  <span class="row-top">
+                    <span>{{ heading(i) }}<template v-if="i.type === 'card' && i.kind"> · {{ kindLabel(i.kind) }}</template> · {{ i.service }}</span>
+                    <span class="status" :class="`s-${itemStatus(i).tone}`">{{ itemStatus(i).label }}</span>
+                  </span>
+                  <span class="row-q">{{ i.prompt }}</span>
+                  <span class="row-from">{{ i.excerpt?.path ? `${i.excerpt.source_id} @${shortSha(i.excerpt.sha)}` : i.origin }}</span>
+                </button>
+              </li>
+            </ul>
+
+            <section v-if="selected" class="detail" aria-labelledby="sel">
+              <div class="pills">
+                <span class="pill pill--info">{{ selected.type === 'fact' ? 'Fact' : kindLabel(selected.kind) || 'Card' }}</span>
+                <span class="pill">{{ selected.service }} · {{ selected.domain }}</span>
+                <span v-if="selected.origin" class="pill">from: {{ selected.origin }}</span>
+              </div>
+
+              <p v-if="selected.state === 'stale' && selected.stale_reason" class="reason reason--warn">Stale: {{ selected.stale_reason }}</p>
+              <p v-if="selected.state === 'flagged' && selected.flag_reason" class="reason reason--bad">You flagged it: {{ selected.flag_reason }}</p>
+
+              <template v-if="!editing">
+                <h2 id="sel" class="sel-h">{{ selected.prompt }}</h2>
+                <div class="answer"><RichText :text="selected.answer" /></div>
+              </template>
+              <form v-else class="edit" @submit.prevent="saveEdit">
+                <label for="edit-prompt" class="lbl">{{ selected.type === 'fact' ? 'Fact' : 'Question' }}</label>
+                <textarea id="edit-prompt" v-model="editPrompt" rows="3"></textarea>
+                <label for="edit-answer" class="lbl">{{ selected.type === 'fact' ? 'Why it matters' : 'Answer' }}</label>
+                <textarea id="edit-answer" v-model="editAnswer" rows="5"></textarea>
+                <p class="hint">Saving re-runs the deterministic checks.</p>
+                <div class="edit-actions">
+                  <button type="submit" class="btn btn--primary" :disabled="busy !== null || !editPrompt.trim() || !editAnswer.trim()">Save</button>
+                  <button type="button" class="btn" @click="editing = false">Cancel</button>
+                </div>
+              </form>
+
+              <p v-if="selected.excerpt?.path" class="src">
+                Pinned to <span class="mono">{{ selected.excerpt.source_id }}/{{ selected.excerpt.path }} @{{ shortSha(selected.excerpt.sha) }}</span>
+              </p>
+
+              <div v-if="selected.checks.length">
+                <h3 class="h3">Grounding checks</h3>
+                <ChecksList :checks="selected.checks" />
+              </div>
+
+              <div class="actions">
+                <button v-if="queue !== 'stale' && canApprove" type="button" class="btn btn--primary" :disabled="block !== null || busy !== null || editing" aria-describedby="approve-why" @click="approve">{{ approveLabel }}</button>
+                <button v-if="queue === 'stale'" type="button" class="btn btn--primary" :disabled="busy !== null || editing" @click="reverify">Re-verify</button>
+                <button type="button" class="btn" :disabled="busy !== null || editing" @click="startEdit">Edit</button>
+                <button type="button" class="btn" :disabled="busy !== null || editing" @click="regenerate">Regenerate from source</button>
+                <button type="button" class="btn" :disabled="busy !== null || editing" @click="reject">Reject</button>
+                <span class="by">Proposed by {{ modelName(selected.written_by) }} · {{ selected.checked_by ? `checked by ${modelName(selected.checked_by)}` : 'not checked: blocked first' }}</span>
+              </div>
+              <p v-if="block && queue !== 'stale'" id="approve-why" class="reason reason--bad">Cannot be approved: {{ block }}</p>
+              <p v-if="message" class="msg" :class="`msg--${message.tone}`" :role="message.tone === 'error' ? 'alert' : 'status'">{{ message.text }}</p>
+            </section>
+          </div>
+        </StateBlock>
+      </div>
+    </template>
   </AppShell>
 </template>
 
 <style scoped>
+.owner-only {
+  max-width: 560px;
+}
+.owner-h {
+  font-weight: 600;
+  color: var(--text);
+}
 .head {
   display: flex;
   flex-wrap: wrap;

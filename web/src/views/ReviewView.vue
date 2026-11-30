@@ -9,7 +9,7 @@ import { useNarrow } from '@/composables/useNarrow'
 import { historyText, kindLabel, modelName, shortDate, shortSha } from '@/lib/format'
 import { reviewKeyAction, RATINGS } from '@/lib/keys'
 import { useResource } from '@/state/resource'
-import { todayStore } from '@/state/shared'
+import { isOwner, todayStore } from '@/state/shared'
 
 const narrow = useNarrow()
 const queue = useResource((signal) => api.reviewQueue(signal))
@@ -223,7 +223,8 @@ const LABEL: Record<Rating, string> = { again: 'Again', hard: 'Hard', good: 'Goo
         </div>
         <div v-else class="state-box">
           <p class="done-h">Nothing to review right now.</p>
-          <p>Cards come due on FSRS's schedule, and new ones arrive once you approve them in <RouterLink to="/triage">Triage</RouterLink>. Stale and flagged cards never appear here.</p>
+          <p v-if="isOwner">Cards come due on FSRS's schedule, and new ones arrive once you approve them in <RouterLink to="/triage">Triage</RouterLink>. Stale and flagged cards never appear here.</p>
+          <p v-else>Cards come due on FSRS's schedule, and new ones arrive once the estate owner approves them. Your schedule is your own.</p>
           <p class="back-link"><RouterLink to="/" class="btn">Back to Today</RouterLink></p>
         </div>
       </StateBlock>
@@ -275,10 +276,13 @@ const LABEL: Record<Rating, string> = { again: 'Again', hard: 'Hard', good: 'Goo
           <p v-if="error" class="err" role="alert">{{ error }}</p>
           <div class="keys">
             <span v-if="!narrow">Keys 1–4 rate · Space reveals · </span>
-            <RouterLink :to="discuss">Discuss this card</RouterLink> ·
-            <button type="button" class="linkbtn" :aria-expanded="flagging" @click="startFlag">Flag as wrong</button>
+            <RouterLink :to="discuss">Discuss this card</RouterLink>
+            <template v-if="isOwner">
+              ·
+              <button type="button" class="linkbtn" :aria-expanded="flagging" @click="startFlag">Flag as wrong</button>
+            </template>
           </div>
-          <form v-if="flagging" class="flag" @submit.prevent="flag">
+          <form v-if="flagging && isOwner" class="flag" @submit.prevent="flag">
             <label for="flag-reason" class="lbl">What is wrong with it? It leaves your deck and appears under Triage, Flagged.</label>
             <div class="flag-row">
               <input id="flag-reason" v-model="flagReason" type="text" autocomplete="off" />

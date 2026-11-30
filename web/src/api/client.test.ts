@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ApiError, JobFailedError, createClient, errorText, jobResult, pollJob, type FetchLike } from './client'
+import { ApiError, JobFailedError, SESSION_EXPIRED, createClient, errorText, jobResult, pollJob, type FetchLike } from './client'
 import { createApi } from './index'
 import type { Job } from './types'
 
@@ -55,6 +55,24 @@ describe('client.request', () => {
     const e = (await client.request('GET', '/today').catch((x: unknown) => x)) as ApiError
     expect(e).toBeInstanceOf(ApiError)
     expect(e.code).toBe('network')
+  })
+
+  it('turns a 401 into the session-expired sentence and tells the app', async () => {
+    const onUnauthorized = vi.fn()
+    const client = createClient(async () => json(401, { error: { code: 'unauthorized', message: 'your sign-in is not valid' } }), { onUnauthorized })
+    const e = (await client.request('GET', '/today').catch((x: unknown) => x)) as ApiError
+    expect([e.status, e.unauthorized, e.forbidden]).toEqual([401, true, false])
+    expect(errorText(e)).toBe(SESSION_EXPIRED)
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps a 403's plain message and does not call it an expired session", async () => {
+    const onUnauthorized = vi.fn()
+    const client = createClient(async () => json(403, { error: { code: 'forbidden', message: 'only the estate owner can do this' } }), { onUnauthorized })
+    const e = (await client.request('POST', '/items/1/approve').catch((x: unknown) => x)) as ApiError
+    expect([e.status, e.unauthorized, e.forbidden]).toEqual([403, false, true])
+    expect(errorText(e)).toBe('only the estate owner can do this')
+    expect(onUnauthorized).not.toHaveBeenCalled()
   })
 
   it('knows the no_provider code', async () => {

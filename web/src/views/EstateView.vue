@@ -4,7 +4,7 @@ import { api, errorText } from '@/api'
 import AppShell from '@/components/AppShell.vue'
 import StateBlock from '@/components/StateBlock.vue'
 import { relativeTime, shortSha } from '@/lib/format'
-import { estateStore } from '@/state/shared'
+import { estateStore, isOwner } from '@/state/shared'
 
 const estate = estateStore.data
 
@@ -99,7 +99,7 @@ const upProviders = computed(() => estate.value?.providers.filter((p) => p.up) ?
           <section class="panel src-panel" aria-labelledby="src">
             <div class="src-head">
               <h2 id="src" class="h-section">Sources</h2>
-              <button type="button" class="btn btn--ghost" :disabled="syncing" @click="sync">{{ syncing ? 'Starting…' : 'Sync now' }}</button>
+              <button v-if="isOwner" type="button" class="btn btn--ghost" :disabled="syncing" @click="sync">{{ syncing ? 'Starting…' : 'Sync now' }}</button>
             </div>
             <p v-if="syncMsg" class="msg" role="status">{{ syncMsg }}</p>
             <p v-if="syncErr" class="msg msg--err" role="alert">{{ syncErr }}</p>
@@ -157,7 +157,7 @@ const upProviders = computed(() => estate.value?.providers.filter((p) => p.up) ?
           </div>
         </div>
 
-        <section class="yaml" aria-label="estate.yaml">
+        <section v-if="isOwner && estate.config_yaml" class="yaml" aria-label="estate.yaml">
           <div class="yaml-head mono"><span>{{ estate.config_path }}</span><span class="muted">secrets referenced, never stored</span></div>
           <pre class="yaml-body">{{ estate.config_yaml }}</pre>
         </section>

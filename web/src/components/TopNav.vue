@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import DripLogo from './DripLogo.vue'
 import EstatePill from './EstatePill.vue'
-import { todayStore } from '@/state/shared'
+import { isOwner, todayStore } from '@/state/shared'
 
 const dueCount = computed(() => todayStore.data.value?.due.total)
 const proposed = computed(() => todayStore.data.value?.triage.proposed)
@@ -19,7 +19,7 @@ const proposed = computed(() => todayStore.data.value?.triage.proposed)
         Review <span v-if="dueCount !== undefined" class="count count--due">{{ dueCount }}</span>
       </RouterLink>
       <RouterLink to="/stats" class="link">Stats</RouterLink>
-      <RouterLink to="/triage" class="link">
+      <RouterLink v-if="isOwner" to="/triage" class="link">
         Triage <span v-if="proposed !== undefined" class="count">{{ proposed }}</span>
       </RouterLink>
       <RouterLink to="/chat" class="link">Chat</RouterLink>

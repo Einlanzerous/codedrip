@@ -11,6 +11,8 @@ const proxyTarget = process.env.CODEDRIP_DEV_PROXY ?? 'http://localhost:4022'
 // CODEDRIP_MOCK=1 answers /api/v1 from an in-memory fixture server (web/dev/), for
 // running the UI without a backend. It is a dev-server plugin only: it is never
 // imported from src/ and `apply: 'serve'` keeps it out of `vite build`.
+// CODEDRIP_MOCK_AS=learner shows the UI as a signed-in non-owner, =expired as a
+// lapsed Access session (every request 401); the default is the local owner.
 const mock: PluginOption[] = []
 if (process.env.CODEDRIP_MOCK) {
   const { mockApi } = await import('./dev/mockApi')

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { estateStore } from '@/state/shared'
+import { signedInText } from '@/lib/access'
+import { estateStore, meStore } from '@/state/shared'
 
 const HOME = 'M3 11l9-7 9 7v9h-6v-6H9v6H3z'
 const WORK = 'M4 8h16v11H4zM9 8V5h6v3'
@@ -29,6 +30,7 @@ const entries = computed<Entry[]>(() => {
 
 const tone = (id: string) => (id === 'home' ? 'tone-home' : 'tone-work')
 const icon = (id: string) => (id === 'home' ? HOME : WORK)
+const signedIn = computed(() => signedInText(meStore.data.value))
 const label = computed(() => estate.value?.title ?? (estateStore.error.value ? 'Estate unavailable' : 'Loading…'))
 
 function pick(e: Entry) {
@@ -98,6 +100,9 @@ onBeforeUnmount(() => {
         </button>
       </li>
       <li class="foot">Separate store and keys per estate · nothing syncs</li>
+      <li v-if="signedIn" class="foot who">
+        <span class="whoname">{{ signedIn.who }}</span> · {{ signedIn.note }}
+      </li>
     </ul>
   </div>
 </template>
@@ -208,5 +213,17 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--line);
   font-size: 12px;
   color: var(--muted);
+}
+/* Who is signed in: the same footer line, a second one, so a learner can tell
+   their own progress from the owner's at a glance. */
+.who {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+  overflow-wrap: anywhere;
+}
+.whoname {
+  color: var(--text-2);
+  font-weight: 600;
 }
 </style>
