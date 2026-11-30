@@ -88,7 +88,7 @@ export const estate: EstateInfo = {
   id: 'home',
   title: 'Home · Imperial Construct',
   meta: '9 services · Ollama + Claude Code',
-  peers: [{ id: 'work', title: 'Work · Genesys Cloud', meta: 'Project IO, SRE-Agent · Bedrock', url: 'http://localhost:4023/' }],
+  peers: [{ id: 'work', title: 'Work · Example Corp', meta: '2 services · Bedrock', url: 'http://localhost:4023/' }],
   store: '~/.codedrip/home.db',
   config_path: '~/.codedrip/estate.yaml',
   config_yaml: `estate: home
